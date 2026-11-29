@@ -7,9 +7,11 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 
 from cloudx_warpneo.subs import (
     SubStore,
+    _clean_display,
     check_alive,
     classify_udp,
     country_summary,
@@ -31,7 +33,7 @@ VMESS_URI = "vmess://" + base64.b64encode(json.dumps({
 VLESS_URI = ("vless://uuid-1234@nl2.example.net:443?encryption=none"
              "&security=tls&type=ws&host=nl2.example.net&path=/ws"
              "&flow=xtls-rprx-vision&sni=nl2.example.net"
-             "#%F0%9F%87%B3%F0%87%B1%20NL_02")
+             "#%F0%9F%87%B3%F0%9F%87%B1%20NL_02")
 TROJAN_URI = ("trojan://pw123@tr1.example.net:443?security=tls"
               "&sni=tr1.example.net&type=ws&host=tr1.example.net"
               "&path=/tr#TR-01")
@@ -381,6 +383,41 @@ class TestSubStore(unittest.TestCase):
         self.assertIsNotNone(self.store.get("a"))
         self.assertIsNotNone(self.store.get("https://example.com/a"))
         self.assertIsNone(self.store.get("yok"))
+
+
+class TestCleanDisplay(unittest.TestCase):
+    """Abonelik adlarindaki emojiler gosterimde temizlenmeli."""
+
+    def test_flag_emoji_removed(self):
+        self.assertEqual(_clean_display("\U0001f1e9\U0001f1ea DE-01"), "DE-01")
+
+    def test_broken_bytes_dropped(self):
+        # %F0%87%B1 gibi eksik UTF-8 bayt urllib tarafindan atilir
+        name = urllib.parse.unquote("%F0%9F%87%B3%F0%87%B1%20NL_02",
+                                    errors="ignore")
+        self.assertNotIn("\ufffd", name)
+        self.assertEqual(_clean_display(name), "NL_02")
+
+    def test_plain_name_untouched(self):
+        self.assertEqual(_clean_display("Germany-03"), "Germany-03")
+
+    def test_label_alignment(self):
+        entry = parse_uri(VLESS_URI)
+        label = entry.label()
+        self.assertTrue(label.startswith("NL_02"))
+        self.assertNotIn("\ufffd", label)
+
+
+class TestUdpNotes(unittest.TestCase):
+    def test_udp_note_present(self):
+        for uri in (SOCKS_URI, SS_URI, TROJAN_URI, HY2_URI, TUIC_URI, VLESS_URI):
+            entry = parse_uri(uri)
+            self.assertTrue(entry.udp_note(), uri)
+
+    def test_http_note(self):
+        entry = parse_uri("http://user:pw@proxy.example.net:8080#XX-01")
+        self.assertFalse(entry.udp_capable())
+        self.assertIn("UDP", entry.udp_note())
 
 
 if __name__ == "__main__":

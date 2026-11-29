@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,23 @@ def _messages_to_stderr():
         yield
     finally:
         sys.stdout = previous
+
+
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF]")
+
+
+def _clean_display(text: str) -> str:
+    """Abonelik adlarindaki emojileri kaldirir (bazi konsollarda bozuk gorunur)."""
+    return _EMOJI_RE.sub("", text).strip() or text
+
+
+def _perr(text: str = "") -> None:
+    """Hata/uyari metinlerini stderr'e yazar; stdout saf kalir."""
+    try:
+        sys.stderr.write(text + "\n")
+    except Exception:
+        pass
 
 
 def info(text: str = "") -> str:
@@ -181,6 +199,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="abonelik adi veya URL (orta hop olarak)")
     p.add_argument("--endpoint-host", default="")
     p.add_argument("--endpoint-port", type=int, default=0)
+    p.add_argument("--dry-run", dest="dry_run", action="store_true",
+                   help="tunel acmadan yapilandirmayi goster")
     p.add_argument("--dns", default="")
     p.add_argument("--mtu", type=int, default=0)
     p.add_argument("--keep", action="store_true",
@@ -278,7 +298,7 @@ def cmd_register(args) -> int:
     if not args.yes and not confirm(
             "Cloudflare Kosullari kabul ediliyor mu? "
             "(https://www.cloudflare.com/application/terms/)"):
-        print(err("kosullar kabul edilmedi; --yes ile onaylayabilirsiniz"))
+        _perr(err("kosullar kabul edilmedi; --yes ile onaylayabilirsiniz"))
         return 2
 
     store = ProfileStore()
@@ -293,7 +313,7 @@ def cmd_register(args) -> int:
     if args.key:
         private_key = args.key
         if not valid_private_key(private_key):
-            print(err("gecersiz WireGuard ozel anahtari"))
+            _perr(err("gecersiz WireGuard ozel anahtari"))
             return 2
     else:
         private_key = new_private_key()
@@ -311,7 +331,7 @@ def cmd_register(args) -> int:
     try:
         registration = client.register(public, model=args.model, name=args.name)
     except WarpApiError as exc:
-        print(err("kayit basarisiz: %s" % exc))
+        _perr(err("kayit basarisiz: %s" % exc))
         if "network access not allowed" in str(exc).lower():
             print(dim("  Not: kaydi bir Cloudflare Worker uzerinden yapmak "
                       "mumkun degildir; dogrudan veya normal bir vekil "
@@ -319,7 +339,7 @@ def cmd_register(args) -> int:
         return 1
 
     if not registration.config or not registration.config.addresses_v4:
-        print(err("kayit yaniti beklenen WireGuard bilgisini icermiyor"))
+        _perr(err("kayit yaniti beklenen WireGuard bilgisini icermiyor"))
         print(dim("  yanit: %s" % json.dumps(registration.account)[:400]))
         return 1
 
@@ -360,7 +380,7 @@ def cmd_register(args) -> int:
     print(info("Siradaki adim:  cloudx connect   (tuneli ac)"))
     print(info("Dogrula       :  cloudx trace"))
     if args.license and not is_license_key(args.license):
-        print(warn("lisans anahtari XXXXXXXX-XXXXXXXX-XXXXXXXX biciminde olmali"))
+        _perr(warn("lisans anahtari XXXXXXXX-XXXXXXXX-XXXXXXXX biciminde olmali"))
     elif args.license:
         try:
             client.set_license(registration.token, registration.device_id,
@@ -370,7 +390,7 @@ def cmd_register(args) -> int:
             store.update(record)
             print(ok("WARP+ lisansi uygulandi"))
         except WarpApiError as exc:
-            print(warn("lisans uygulanamadi: %s" % exc))
+            _perr(warn("lisans uygulanamadi: %s" % exc))
     return 0
 
 
@@ -402,7 +422,7 @@ def cmd_use(args) -> int:
     try:
         record = store.set_active(args.ref)
     except KeyError as exc:
-        print(err(str(exc)))
+        _perr(err(str(exc)))
         return 1
     print(ok("aktif profil: %s (%s)" % (record.name, record.id)))
     return 0
@@ -412,7 +432,7 @@ def cmd_show(args) -> int:
     store = ProfileStore()
     record = store.get(args.ref) or store.active()
     if not record:
-        print(err("profil bulunamadi"))
+        _perr(err("profil bulunamadi"))
         return 1
     profile = record.profile
     print_header("Profil: %s" % record.label)
@@ -452,7 +472,7 @@ def cmd_rm(args) -> int:
     try:
         record = store.remove(args.ref)
     except KeyError as exc:
-        print(err(str(exc)))
+        _perr(err(str(exc)))
         return 1
     print(ok("silindi: %s (%s)" % (record.name, record.id)))
     print(dim("  Not: Cloudflare tarafindaki cihaz kaydini silmek icin "
@@ -466,13 +486,13 @@ def cmd_import(args) -> int:
         with open(args.file, "r", encoding="utf-8") as handle:
             text = handle.read()
     except OSError as exc:
-        print(err("dosya okunamadi: %s" % exc))
+        _perr(err("dosya okunamadi: %s" % exc))
         return 1
     store = ProfileStore()
     try:
         record = store.import_wgquick(text, name=args.name)
     except Exception as exc:
-        print(err("ice aktarim basarisiz: %s" % exc))
+        _perr(err("ice aktarim basarisiz: %s" % exc))
         return 1
     print(ok("ice aktarildi: %s (%s)" % (record.name, record.id)))
     print(dim("  Uc nokta: %s" % record.profile.endpoint()))
@@ -489,7 +509,7 @@ def _resolve_sub_proxy(ref: str, country: str = "",
     candidates = select_sub(proxies, country=country,
                             require_udp=True, limit=30)
     if not candidates:
-        print(warn("UDP tasiyan proxy bulunamadi; UDP yetenegi belirsiz "
+        _perr(warn("UDP tasiyan proxy bulunamadi; UDP yetenegi belirsiz "
                    "olanlar da deneniyor"))
         candidates = select_sub(proxies, country=country,
                                 require_udp=False, limit=30)
@@ -502,7 +522,7 @@ def _resolve_sub_proxy(ref: str, country: str = "",
             candidates = matching
     best = candidates[0]
     print(info("Secilen orta hop: %s (%s, %s)"
-               % (best.name or best.raw_uri(), best.scheme,
+               % (_clean_display(best.name) or best.raw_uri(), best.scheme,
                   best.country or "ulke bilinmiyor")))
     return best
 
@@ -531,12 +551,12 @@ def cmd_config(args) -> int:
     store = ProfileStore()
     record = store.get("") or store.active()
     if not record:
-        print(err("aktif profil yok; once 'cloudx register'"))
+        _perr(err("aktif profil yok; once 'cloudx register'"))
         return 1
 
     if args.country and not args.via and not getattr(args, "sub", ""):
         code, name, _ = normalize_country(args.country)
-        print(warn("cikis ulkesi secimi icin orta hop gerekli (%s)."
+        _perr(warn("cikis ulkesi secimi icin orta hop gerekli (%s)."
                    % (name or code)))
         print(dim("  --via socks5://<hedef-ulke-vekil>   veya   --sub <ad>"))
         print(dim("  Abonelik/vik bulmak icin: cloudx proxies --country %s" % code))
@@ -544,11 +564,15 @@ def cmd_config(args) -> int:
         print()
 
     with _messages_to_stderr():
-        options = _options(args, with_sub=True)
+        try:
+            options = _options(args, with_sub=True)
+        except (KeyError, ValueError) as exc:
+            _perr(err(str(exc).strip('"\'')))
+            return 1
     try:
         text = export(record, args.format, options)
     except ValueError as exc:
-        print(err(str(exc)))
+        _perr(err(str(exc)))
         return 1
 
     if args.do_print or not args.out:
@@ -581,32 +605,38 @@ def cmd_connect(args) -> int:
     store = ProfileStore()
     record = store.active()
     if not record:
-        print(err("aktif profil yok; once 'cloudx register'"))
+        _perr(err("aktif profil yok; once 'cloudx register'"))
         return 1
 
-    if args.country and not args.via and not args.endpoint_host:
+    if (args.country and not args.via and not args.endpoint_host
+            and not getattr(args, "sub", "")):
         code, name, _ = normalize_country(args.country)
-        print(warn("--country %s icin --via veya --endpoint-host gerekli"
+        _perr(warn("--country %s icin --via, --endpoint-host veya --sub gerekli"
                    % (name or code)))
 
     with _messages_to_stderr():
-        options = _options(args, with_sub=True)
-    if (options.via_proxy or options.sub_proxy) and \
-            args.runner in ("auto", "wg"):
-        print(err("wg-quick orta-vekil zincirini desteklemez."))
+        try:
+            options = _options(args, with_sub=True)
+        except (KeyError, ValueError) as exc:
+            _perr(err(str(exc).strip('"\'')))
+            return 1
+    runner = args.runner
+    if args.dry_run:
+        runner = "print"
+    elif runner == "auto":
+        runner = "wg" if _find_binary("wg-quick", "wg") else "print"
+
+    if (options.via_proxy or options.sub_proxy) and runner == "wg":
+        _perr(err("wg-quick orta-vekil zincirini desteklemez."))
         print(dim("  Kullanin: cloudx connect --runner singbox "
                   "--via <socks5://...> veya --sub <ad>"))
         print(dim("  ya da   : cloudx config -f singbox --sub <ad> -o cb.json"))
         return 2
 
-    runner = args.runner
-    if runner == "auto":
-        runner = "wg" if _find_binary("wg-quick", "wg") else "print"
-
     if runner == "print" or args.dry_run:
         text = export(record, "wg" if runner == "wg" else "singbox", options)
         print(text)
-        print(dim("  [kuru calistma] gercek bir tunel acilmadi"))
+        _perr(dim("  [kuru calistma] gercek bir tunel acilmadi"))
         return 0
 
     if runner == "wg":
@@ -618,7 +648,7 @@ def cmd_connect(args) -> int:
 def _connect_wg(record: ProfileRecord, options: ExportOptions, args) -> int:
     wg_quick = _find_binary("wg-quick")
     if not wg_quick:
-        print(err("wg-quick bulunamadi. Kurulum:"))
+        _perr(err("wg-quick bulunamadi. Kurulum:"))
         print(dim("  Debian/Ubuntu: apt install wireguard-tools"))
         print(dim("  Termux       : pkg install wireguard-tools"))
         print(dim("  Alternatif   : cloudx config -f singbox -o cb.json"))
@@ -631,7 +661,7 @@ def _connect_wg(record: ProfileRecord, options: ExportOptions, args) -> int:
     os.chmod(path, 0o600)
 
     if hasattr(os, "geteuid") and os.geteuid() != 0:
-        print(warn("wg-quick root yetkisi ister; sudo ile calistirin:"))
+        _perr(warn("wg-quick root yetkisi ister; sudo ile calistirin:"))
         print(dim("  sudo cloudx connect --iface %s" % args.iface))
         print(dim("  veya elle: sudo wg-quick up %s" % path))
         return 2
@@ -640,7 +670,7 @@ def _connect_wg(record: ProfileRecord, options: ExportOptions, args) -> int:
     result = subprocess.run([wg_quick, "up", path],
                             capture_output=True, text=True)
     if result.returncode != 0:
-        print(err("wg-quick basarisiz: %s" % _tail(result.stderr or result.stdout)))
+        _perr(err("wg-quick basarisiz: %s" % _tail(result.stderr or result.stdout)))
         if not args.keep:
             os.unlink(path)
         return 1
@@ -658,7 +688,7 @@ def _connect_client(runner: str, record: ProfileRecord,
     binaries = {"singbox": ("sing-box",), "xray": ("xray",)}
     binary = _find_binary(*binaries[runner])
     if not binary:
-        print(err("%s bulunamadi" % runner))
+        _perr(err("%s bulunamadi" % runner))
         print(dim("  sing-box: https://sing-box.sagernet.org/installation/"))
         print(dim("  Alternatif: cloudx config -f %s -o cb.json" % runner))
         return 1
@@ -691,16 +721,16 @@ def cmd_disconnect(args) -> int:
     if runner == "wg":
         wg_quick = _find_binary("wg-quick", "wg")
         if not wg_quick:
-            print(warn("wg-quick yok; elle kapatmak icin: "
+            _perr(warn("wg-quick yok; elle kapatmak icin: "
                        "sudo wg-quick down <conf>"))
             return 1
         if hasattr(os, "geteuid") and os.geteuid() != 0:
-            print(warn("root yetkisi gerekli: sudo cloudx disconnect"))
+            _perr(warn("root yetkisi gerekli: sudo cloudx disconnect"))
             return 2
         result = subprocess.run([wg_quick, "down", args.iface],
                                 capture_output=True, text=True)
         if result.returncode != 0:
-            print(err("kapatma basarisiz: %s"
+            _perr(err("kapatma basarisiz: %s"
                       % _tail(result.stderr or result.stdout)))
             return 1
         print(ok("tunel kapatildi: %s" % args.iface))
@@ -727,7 +757,7 @@ def cmd_trace(args) -> int:
     client = _client(10.0)
     trace = client.trace()
     if not trace:
-        print(err("trace alinamadi - internet baglantinizi kontrol edin"))
+        _perr(err("trace alinamadi - internet baglantinizi kontrol edin"))
         return 1
     if args.json:
         print(json.dumps(trace, indent=2, ensure_ascii=False))
@@ -761,12 +791,12 @@ def cmd_check(args) -> int:
     print_header("Baglanti dogrulamasi")
     trace = client.trace()
     if not trace:
-        print(err("trace alinamadi"))
+        _perr(err("trace alinamadi"))
         return 1
     print(info(describe_exit(trace)))
     warp = trace.get("warp", "")
     if warp in ("off", "", "unknown"):
-        print(warn("WARP etkin degil gibi gorunuyor (warp=%s)" % (warp or "?")))
+        _perr(warn("WARP etkin degil gibi gorunuyor (warp=%s)" % (warp or "?")))
         print(dim("  Tunelin acik oldugundan emin olun: cloudx connect"))
     else:
         print(ok("WARP etkin (warp=%s)" % warp))
@@ -784,7 +814,7 @@ def cmd_scan(args) -> int:
     store = ProfileStore()
     record = store.active()
     if not record:
-        print(err("aktif profil yok; once 'cloudx register'"))
+        _perr(err("aktif profil yok; once 'cloudx register'"))
         return 1
 
     ports = [int(p) for p in args.ports.split(",") if p.strip().isdigit()]
@@ -814,7 +844,7 @@ def cmd_scan(args) -> int:
                "en iyi RTT %(best_rtt_ms)s ms" % stats))
 
     if not stats["reachable"]:
-        print(warn("Hicbir uc nokta yanit vermadi."))
+        _perr(warn("Hicbir uc nokta yanit vermadi."))
         print(dim("  - UDP 2408 aginizda engellenmis olabilir"))
         print(dim("  - Sansurlu agda kaydi/taramayi calisan bir vekil "
                   "uzerinden yapmayi deneyin"))
@@ -840,15 +870,15 @@ def cmd_endpoints(args) -> int:
     store = ProfileStore()
     record = store.active()
     if not record:
-        print(err("aktif profil yok"))
+        _perr(err("aktif profil yok"))
         return 1
     if not record.token or not record.device_id:
-        print(err("profilde device token yok; yeniden kayit olun"))
+        _perr(err("profilde device token yok; yeniden kayit olun"))
         return 1
     client = _client(args.timeout)
     endpoints = client.endpoints(record.token, record.device_id)
     if not endpoints:
-        print(warn("uc nokta listesi alinamadi (token gecersiz olabilir)"))
+        _perr(warn("uc nokta listesi alinamadi (token gecersiz olabilir)"))
         return 1
     print_header("%d WARP uc noktasi" % len(endpoints))
     for endpoint in endpoints:
@@ -858,21 +888,21 @@ def cmd_endpoints(args) -> int:
 
 def cmd_license(args) -> int:
     if not is_license_key(args.key):
-        print(err("lisana anahtari XXXXXXXX-XXXXXXXX-XXXXXXXX biciminde olmali"))
+        _perr(err("lisana anahtari XXXXXXXX-XXXXXXXX-XXXXXXXX biciminde olmali"))
         return 2
     store = ProfileStore()
     record = store.active()
     if not record:
-        print(err("aktif profil yok"))
+        _perr(err("aktif profil yok"))
         return 1
     if not record.token or not record.device_id:
-        print(err("profilde device token yok"))
+        _perr(err("profilde device token yok"))
         return 1
     client = _client(20.0)
     try:
         client.set_license(record.token, record.device_id, args.key)
     except WarpApiError as exc:
-        print(err("lisans uygulanamadi: %s" % exc))
+        _perr(err("lisans uygulanamadi: %s" % exc))
         return 1
     record.license_key = args.key
     record.warp_plus = True
@@ -884,10 +914,10 @@ def cmd_license(args) -> int:
 def cmd_proxies(args) -> int:
     code, name, known = normalize_country(args.country)
     if not code:
-        print(err("gecerli bir ulke kodu verin (orn. DE, NL, TR)"))
+        _perr(err("gecerli bir ulke kodu verin (orn. DE, NL, TR)"))
         return 2
     if not known:
-        print(warn("%s listede yok ama deneniyor" % code))
+        _perr(warn("%s listede yok ama deneniyor" % code))
 
     print_header("Orta-vekil kesfi: %s (%s)" % (name or code, code))
     print(dim("  Ucretsiz SOCKS5 listeleri cekiliyor, vekillerin ulkeleri "
@@ -902,11 +932,11 @@ def cmd_proxies(args) -> int:
             concurrency=args.concurrency, require_udp=not args.allow_tcp_only,
             progress=progress)
     except ValueError as exc:
-        print(err(str(exc)))
+        _perr(err(str(exc)))
         return 2
 
     if not entries:
-        print(warn("%s icin uygun vekil bulunamadi" % (name or code)))
+        _perr(warn("%s icin uygun vekil bulunamadi" % (name or code)))
         print(dim("  - Ucretsiz listeler surekli degisir; tekrar deneyin"))
         print(dim("  - Kararli cozum: hedef ulkedeki bir VPS + "
                   "'cloudx relay --country %s'" % code))
@@ -929,7 +959,7 @@ def cmd_proxies(args) -> int:
 def cmd_relay(args) -> int:
     code, name, known = normalize_country(args.country)
     if not known:
-        print(warn("%s listede yok, yine de script uretiliyor" % code))
+        _perr(warn("%s listede yok, yine de script uretiliyor" % code))
     script = (socat_script(args.port, args.warp_endpoint, args.warp_port)
               if args.method == "socat"
               else iptables_script(args.port, args.warp_endpoint,
@@ -986,9 +1016,9 @@ def cmd_doctor(args) -> int:
     except WarpApiError as exc:
         status = exc.status
         if status:
-            print(warn("API yanit verdi ama hata dondu: HTTP %s" % status))
+            _perr(warn("API yanit verdi ama hata dondu: HTTP %s" % status))
         else:
-            print(err("API erisilemiyor: %s" % _short_error(exc)))
+            _perr(err("API erisilemiyor: %s" % _short_error(exc)))
         if args.api_ip:
             print(dim("  Sabit IP deneniyor: %s" % args.api_ip))
         print(dim("  - DNS zehirlenmesi varsa: cloudx register --api-ip <IP>"))
@@ -1001,7 +1031,7 @@ def cmd_doctor(args) -> int:
     if trace:
         print(ok(describe_exit(trace)))
     else:
-        print(warn("trace alinamadi"))
+        _perr(warn("trace alinamadi"))
     return 0
 
 
@@ -1019,7 +1049,7 @@ def cmd_sub(args) -> int:
         try:
             entry = store.add(args.url, name=args.name)
         except ValueError as exc:
-            print(err(str(exc)))
+            _perr(err(str(exc)))
             return 2
         print(ok("abonelik eklendi: %s" % entry["name"]))
         print(dim("  url: %s" % entry["url"]))
@@ -1049,14 +1079,14 @@ def cmd_sub(args) -> int:
         if store.remove(args.name):
             print(ok("kaldirildi: %s" % args.name))
             return 0
-        print(err("abonelik bulunamadi: %s" % args.name))
+        _perr(err("abonelik bulunamadi: %s" % args.name))
         return 1
 
     if action == "use":
         try:
             store.set_active(args.name)
         except KeyError as exc:
-            print(err(str(exc)))
+            _perr(err(str(exc)))
             return 1
         print(ok("varsayilan abonelik: %s" % args.name))
         return 0
@@ -1064,15 +1094,15 @@ def cmd_sub(args) -> int:
     if action == "fetch":
         ref = args.ref or (store.active or {}).get("name", "")
         if not ref:
-            print(err("abonelik adi/URL verin veya once 'cloudx sub add'"))
+            _perr(err("abonelik adi/URL verin veya once 'cloudx sub add'"))
             return 2
         try:
             name, proxies = resolve_subscription(ref, timeout=args.timeout)
         except (KeyError, ValueError) as exc:
-            print(err(str(exc)))
+            _perr(err(str(exc)))
             return 1
         if not proxies:
-            print(warn("abonelikte proxy bulunamadi"))
+            _perr(warn("abonelikte proxy bulunamadi"))
             return 3
 
         wanted, wanted_name, known = normalize_country(args.country)
@@ -1093,7 +1123,7 @@ def cmd_sub(args) -> int:
         selected = select_sub(proxies, country=args.country,
                               require_udp=not args.all, limit=args.limit)
         if not selected:
-            print(warn("Filtreye uygun proxy yok (ulke=%s, udp gerekli=%s)"
+            _perr(warn("Filtreye uygun proxy yok (ulke=%s, udp gerekli=%s)"
                        % (args.country or "-", not args.all)))
             print(dim("  --all ile UDP yetenegi belirsiz olanlari da gosterin"))
             return 3
@@ -1111,7 +1141,7 @@ def cmd_sub(args) -> int:
                    % (args.country.upper() if args.country else "?")))
         return 0
 
-    print(err("bilinmeyen islem: %s (add/list/remove/fetch/use)" % action))
+    _perr(err("bilinmeyen islem: %s (add/list/remove/fetch/use)" % action))
     return 2
 
 
@@ -1163,13 +1193,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return handler(args)
     except KeyboardInterrupt:
         print()
-        print(dim("iptal edildi"))
+        _perr(dim("iptal edildi"))
         return 130
     except WarpApiError as exc:
-        print(err(str(exc)))
+        _perr(err(str(exc)))
         return 1
     except Exception as exc:  # beklenmeyen hatalari da insan okunur yap
-        print(err("beklenmeyen hata: %s" % _short_error(exc)))
+        _perr(err("beklenmeyen hata: %s" % _short_error(exc)))
         if os.environ.get("CLOUDX_DEBUG"):
             raise
         return 1

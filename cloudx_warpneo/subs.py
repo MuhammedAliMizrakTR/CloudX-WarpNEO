@@ -109,7 +109,21 @@ class SubProxy:
         geo = "%s %s" % (code, name) if code else "??"
         udp = "udp:evet" if self.udp_capable() else "udp:belirsiz"
         return "%-26s %-22s %-14s %s" % (
-            (self.name or self.raw_uri())[:26], geo, self.scheme, udp)
+            (_clean_display(self.name) or self.raw_uri())[:26],
+            geo, self.scheme, udp)
+
+
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF]")
+
+
+def _clean_display(text: str) -> str:
+    """Abonelik adlarindaki emojileri kaldirir.
+
+    Bayrak emojileri (regional indicator ciftleri) UTF-8 destegi olmayan
+    konsollarda bozuk gorunuyor; ulke kodu zaten ayri gosteriliyor.
+    """
+    return _EMOJI_RE.sub("", text or "").strip()
 
 
 def classify_udp(scheme: str, params: Optional[Dict[str, str]] = None):
@@ -138,8 +152,11 @@ def classify_udp(scheme: str, params: Optional[Dict[str, str]] = None):
 # --------------------------------------------------------------------------
 
 def _unquote(text: str) -> str:
+    # errors="ignore": bazı abonelik linkleri eksik/bozuk UTF-8 bayt içerir;
+    # urllib varsayılan olarak bunları U+FFFD'ye çevirir, biz atmayı tercih
+    # ederiz ki ülke kodu ve isim okunur kalsın.
     try:
-        return urllib.parse.unquote(text)
+        return urllib.parse.unquote(text, errors="ignore")
     except Exception:
         return text
 
