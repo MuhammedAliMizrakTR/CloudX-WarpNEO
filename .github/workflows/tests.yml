@@ -1,0 +1,29 @@
+name: tests
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Derleme kontrolu
+        run: python -m compileall -q cloudx_warpneo tests
+      - name: Birim testler
+        run: python -m unittest discover -s tests -v
+      - name: CLI duman testi
+        run: |
+          python -m cloudx_warpneo --version
+          python -m cloudx_warpneo --help
+          python -m cloudx_warpneo list
+          CLOUDX_HOME=$(mktemp -d) python -m cloudx_warpneo config -f wg --print || true

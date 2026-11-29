@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# Test / lint
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Yerel ayar ve gizli dosyalar
+CLOUDX_HOME/
+.cloudx-warpneo/
+*.conf
+!tests/**/*.conf
+cloudx-*.json
+cloudx-*.yaml
+cloudx-*.conf
+
+# Editor
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Venv
+.venv/
+venv/
