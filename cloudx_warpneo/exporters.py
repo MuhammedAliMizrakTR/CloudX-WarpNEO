@@ -31,7 +31,7 @@ class ExportOptions:
                  via_proxy: str = "", exit_country: str = "",
                  interface_name: str = "cloudx0", dns: str = "",
                  mtu: int = 0, route_all: bool = True,
-                 log_level: str = "info"):
+                 log_level: str = "info", sub_proxy: object = None):
         self.endpoint_host = endpoint_host
         self.endpoint_port = endpoint_port
         self.via_proxy = via_proxy
@@ -41,6 +41,8 @@ class ExportOptions:
         self.mtu = mtu
         self.route_all = route_all
         self.log_level = log_level
+        # Abonelik (sub) proxy'si: vless/vmess/trojan/ss/hysteria2/tuic/socks5
+        self.sub_proxy = sub_proxy
 
 
 def _effective_profile(record: ProfileRecord,
@@ -74,10 +76,10 @@ def export_wg(record: ProfileRecord, options: ExportOptions) -> str:
     ]
     if options.exit_country:
         header.append("# hedef cikis ulkesi: %s" % options.exit_country.upper())
-    if options.via_proxy:
+    if options.via_proxy or options.sub_proxy is not None:
         header.append("# UYARI: 'wg' formati orta-vekil zincirini desteklemez.")
-        header.append("#         Ulkeye ozgu cikis icin singbox/xray/clash kullanin")
-        header.append("#         veya hedef ulkedeki bir VPS'i relay yapin.")
+        header.append("#         Ulkeye ozgu cikis icin singbox/xray kullanin:")
+        header.append("#         cloudx config -f singbox --sub <ad> --country CC")
     return "\n".join(header) + "\n" + profile.to_wgquick()
 
 
@@ -101,7 +103,16 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
         "mtu": int(profile.mtu),
     }]
 
-    if options.via_proxy:
+    if options.sub_proxy is not None:
+        # Abonelik proxy'si (vless/vmess/trojan/ss/hysteria2/tuic/socks5)
+        from .subs import singbox_outbound
+        sub_outbound = singbox_outbound(options.sub_proxy, tag="exit-proxy")
+        if sub_outbound is None:
+            raise ValueError("bu proxy turu sing-box zincirinde "
+                             "desteklenmiyor: %s" % options.sub_proxy.scheme)
+        outbounds.append(sub_outbound)
+        outbounds[0]["detour"] = "exit-proxy"
+    elif options.via_proxy:
         from .api import parse_proxy
         proxy = parse_proxy(options.via_proxy)
         if proxy["kind"] != "socks5":
@@ -158,6 +169,7 @@ def export_xray(record: ProfileRecord, options: ExportOptions) -> str:
     dns_servers = [s.strip() for s in profile.dns.split(",") if s.strip()] \
         or ["1.1.1.1"]
 
+    sub_outbound: Optional[Dict[str, Any]] = None
     warp_outbound: Dict[str, Any] = {
         "tag": "warp",
         "protocol": "wireguard",
@@ -173,11 +185,22 @@ def export_xray(record: ProfileRecord, options: ExportOptions) -> str:
         },
     }
 
-    if options.via_proxy:
-        from .api import parse_proxy
-        proxy = parse_proxy(options.via_proxy)
-        if proxy["kind"] != "socks5":
-            raise ValueError("Xray zinciri icin socks5:// vekil gerekli")
+    if options.sub_proxy is not None or options.via_proxy:
+        from .subs import xray_outbound
+        sub_outbound = (xray_outbound(options.sub_proxy, tag="exit-proxy")
+                        if options.sub_proxy is not None else None)
+        if sub_outbound is None:
+            from .api import parse_proxy
+            proxy = parse_proxy(options.via_proxy)
+            if proxy["kind"] != "socks5":
+                raise ValueError("Xray zinciri icin socks5:// vekil gerekli "
+                                 "(vmess/hysteria2/tuic icin sing-box kullanin)")
+            servers = [{"address": proxy["host"], "port": proxy["port"]}]
+            if proxy["username"]:
+                servers[0]["users"] = [{"user": proxy["username"],
+                                        "pass": proxy["password"]}]
+            sub_outbound = {"tag": "exit-proxy", "protocol": "socks",
+                            "settings": {"servers": servers}}
         warp_outbound["streamSettings"] = {
             "sockopt": {"dialerProxy": "exit-proxy"}
         }
@@ -186,17 +209,8 @@ def export_xray(record: ProfileRecord, options: ExportOptions) -> str:
         "tag": "direct",
         "protocol": "freedom",
     }]
-    if options.via_proxy:
-        outbounds.append({
-            "tag": "exit-proxy",
-            "protocol": "socks",
-            "settings": {"servers": [{
-                "address": proxy["host"],
-                "port": proxy["port"],
-                "users": ([{"user": proxy["username"], "pass": proxy["password"]}]
-                          if proxy["username"] else []),
-            }]},
-        })
+    if sub_outbound is not None:
+        outbounds.append(sub_outbound)
 
     config = {
         "log": {"loglevel": "warning"},
@@ -254,6 +268,9 @@ def export_clash(record: ProfileRecord, options: ExportOptions) -> str:
         "    udp: true",
         "    keepalive: %d" % int(profile.keepalive),
     ]
+    if options.sub_proxy is not None:
+        raise ValueError("Clash.Meta zinciri icin abonelik proxy'si "
+                         "desteklenmiyor; sing-box kullanin")
     if options.via_proxy:
         from .api import parse_proxy
         proxy = parse_proxy(options.via_proxy)
@@ -304,6 +321,15 @@ def export_json(record: ProfileRecord, options: ExportOptions) -> str:
         "wireguard": profile.to_dict(),
         "public_key": profile.public_key(),
     }
+    if options.sub_proxy is not None:
+        payload["sub_proxy"] = {
+            "scheme": options.sub_proxy.scheme,
+            "name": options.sub_proxy.name,
+            "host": options.sub_proxy.host,
+            "port": options.sub_proxy.port,
+            "country": options.sub_proxy.country,
+            "udp_capable": options.sub_proxy.udp_capable(),
+        }
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 

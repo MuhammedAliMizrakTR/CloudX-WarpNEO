@@ -10,13 +10,20 @@
 - [x] API IP sabitleme + SOCKS5/HTTP-CONNECT vekil (`api.py`)
 - [x] Ülke/colo doğrulama (`geo.py`)
 - [x] Ücretsiz SOCKS5 keşfi + UDP aktarım testi (`proxies.py`)
-- [x] VPS relay scriptleri (`relay.py`)
+- [x] VPS relay scriptleri (`relay.py`) — **isteğe bağlı**, birincil yöntem değil
 - [x] Dışa aktarıcılar: wg / sing-box / Xray / Clash.Meta / JSON
-- [x] CLI (18 komut) + tek dosyalık web arayüzü
-- [x] 100 birim testi
+- [x] CLI: `sub add/list/fetch/use/remove` + `config/connect --sub` (19 komut)
+- [x] Web arayüzünde abonelik bölümü (ekle / çek / kaldır)
+- [x] `docs/USAGE.md` kullanım kılavuzu
+- [x] Ücretsiz abonelik (sub) proxy çözümleme + zincir (`subs.py`):
+      vmess / vless / trojan / ss / ssr / socks5 / http / hysteria2 / tuic;
+      base64 liste, düz URI listesi ve Clash YAML girişi; bayrak/kod/ad ile
+      ülke tahmini; UDP sınıflandırma; sing-box `detour` + Xray `dialerProxy`
+- [x] 148 birim testi
 
 ## v0.2.0
 
+- [ ] Abonelik proxy'lerinin sürekli izlenmesi + otomatik sağlıklı proxy'ye geçiş
 - [ ] `cloudx remove-device <id>` — bulut kaydını silme (API DELETE)
 - [ ] `cloudx backup` / `restore` — profilleri şifreli dışa/içe aktarma
 - [ ] Daha zengin Cloudflare colo haritası (tüm DC'ler, otomatik güncelleme)
@@ -38,7 +45,7 @@
 |---|---|---|
 | Çıkış ülkesi seçilemez (doğrudan) | Anycast tasarımı | Orta-vekil / relay |
 | WARP+ ücretsiz değil | Ticari ürün | Lisans anahtarı |
-| Ücretsiz SOCKS5 vekiller kararsız | Kamu kaynağı | VPS relay |
+| Ücretsiz SOCKS5 / abonelik proxy'leri kararsız | Kamu kaynağı; ölür ve değişir | `sub fetch` listeyi her seferinde yeniler; sağlıklı proxy'ye geçiş (v0.2.0) |
 | Saf Python X25519 yavaş | Stdlib | Paralellik; gerekirse `cryptography` opsiyonel hızlandırma |
 | API sürümü değişebilir | Cloudflare | `--api-version` / `cloudx doctor` |
 

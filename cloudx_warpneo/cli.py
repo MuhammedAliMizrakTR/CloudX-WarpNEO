@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from typing import List, Optional
 
 from . import __version__
@@ -29,6 +30,13 @@ from .geo import COUNTRIES, describe_exit, normalize_country, verify_exit
 from .proxies import discover as proxy_discover
 from .relay import client_notes, iptables_script, socat_script
 from .store import ProfileRecord, ProfileStore, home_dir
+from .subs import (
+    SubStore,
+    country_summary,
+    parse_subscription,
+    resolve_subscription,
+    select as select_sub,
+)
 from .wireguard import new_private_key, valid_private_key
 
 # --------------------------------------------------------------------------
@@ -42,6 +50,23 @@ def _c(code: str, text: str) -> str:
     if not _USE_COLOR:
         return text
     return "\033[%sm%s\033[0m" % (code, text)
+
+
+@contextmanager
+def _messages_to_stderr():
+    """Bilgi mesajlarini gecici olarak stderr'e yonlendir.
+
+    Makine okunur cikti ureten komutlarda (``config --print``, JSON cikti)
+    kullanilir; boylece yapilandirma metni saf kalir ve dosyaya
+    yonlendirilebilir. ``print()`` her cagriide ``sys.stdout``'u tekrar
+    okudugu icin bu yontem tum cagri noktalarini degistirmeden calisir.
+    """
+    previous = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        yield
+    finally:
+        sys.stdout = previous
 
 
 def info(text: str = "") -> str:
@@ -137,6 +162,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--endpoint-host", default="")
     p.add_argument("--endpoint-port", type=int, default=0)
     p.add_argument("--interface", default="cloudx0", help="arayuz adi")
+    p.add_argument("--sub", default="",
+                   help="abonelik adi veya URL (orta hop olarak)")
     p.add_argument("--dns", default="", help="DNS sunuculari")
     p.add_argument("--mtu", type=int, default=0)
     p.add_argument("--print", dest="do_print", action="store_true",
@@ -150,6 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--iface", default="cloudx0")
     p.add_argument("--country", default="")
     p.add_argument("--via", default="")
+    p.add_argument("--sub", default="",
+                   help="abonelik adi veya URL (orta hop olarak)")
     p.add_argument("--endpoint-host", default="")
     p.add_argument("--endpoint-port", type=int, default=0)
     p.add_argument("--dns", default="")
@@ -206,6 +235,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--warp-endpoint", default="162.159.192.1")
     p.add_argument("--warp-port", type=int, default=2408)
     p.add_argument("-o", "--out", default="")
+
+    # sub (abonelik) -------------------------------------------------------
+    p = sub.add_parser("sub", help="abonelik (sub) yonetimi ve kullanimi")
+    sub_sub = p.add_subparsers(dest="sub_command", metavar="islem")
+    q = sub_sub.add_parser("add", help="abonelik linki ekle")
+    q.add_argument("url")
+    q.add_argument("-n", "--name", default="")
+    q = sub_sub.add_parser("list", help="ekli abonelikleri listele")
+    q = sub_sub.add_parser("remove", help="abonelik kaldir")
+    q.add_argument("name")
+    q = sub_sub.add_parser("fetch", help="abonelikten proxy cek ve listele")
+    q.add_argument("ref", nargs="?", default="", help="ad veya URL")
+    q.add_argument("--country", default="", help="ulke filtresi (CC)")
+    q.add_argument("--limit", type=int, default=25)
+    q.add_argument("--timeout", type=float, default=20.0)
+    q.add_argument("--check", action="store_true",
+                   help="proxy'lerin canli olup olmadigini test et")
+    q.add_argument("--check-timeout", type=float, default=5.0)
+    q.add_argument("--all", action="store_true",
+                   help="UDP tasimayanlari da goster")
+    q = sub_sub.add_parser("use", help="varsayilan abonelik sec")
+    q.add_argument("name")
 
     # serve -----------------------------------------------------------------
     p = sub.add_parser("serve", help="yerel web arayuzu")
@@ -428,7 +479,42 @@ def cmd_import(args) -> int:
     return 0
 
 
-def _options(args) -> ExportOptions:
+def _resolve_sub_proxy(ref: str, country: str = "",
+                       timeout: float = 20.0):
+    """--sub degerinden (ad veya URL) kullanilabilir bir proxy sec."""
+    if not ref:
+        return None
+    name, proxies = resolve_subscription(ref, timeout=timeout)
+    print(info("Abonelik '%s': %d proxy" % (name, len(proxies))))
+    candidates = select_sub(proxies, country=country,
+                            require_udp=True, limit=30)
+    if not candidates:
+        print(warn("UDP tasiyan proxy bulunamadi; UDP yetenegi belirsiz "
+                   "olanlar da deneniyor"))
+        candidates = select_sub(proxies, country=country,
+                                require_udp=False, limit=30)
+    if not candidates:
+        raise ValueError("abonelikte uygun proxy yok (ulke filtresi: %s)"
+                         % (country or "yok"))
+    if country:
+        matching = [c for c in candidates if c.country == country.upper()]
+        if matching:
+            candidates = matching
+    best = candidates[0]
+    print(info("Secilen orta hop: %s (%s, %s)"
+               % (best.name or best.raw_uri(), best.scheme,
+                  best.country or "ulke bilinmiyor")))
+    return best
+
+
+def _options(args, with_sub: bool = False) -> ExportOptions:
+    sub_proxy = None
+    if with_sub:
+        sub_ref = getattr(args, "sub", "") or ""
+        if sub_ref:
+            sub_proxy = _resolve_sub_proxy(
+                sub_ref, country=getattr(args, "country", "") or "",
+                timeout=float(getattr(args, "timeout", 20.0)))
     return ExportOptions(
         endpoint_host=getattr(args, "endpoint_host", ""),
         endpoint_port=getattr(args, "endpoint_port", 0),
@@ -437,6 +523,7 @@ def _options(args) -> ExportOptions:
         interface_name=getattr(args, "interface", "cloudx0"),
         dns=getattr(args, "dns", ""),
         mtu=getattr(args, "mtu", 0),
+        sub_proxy=sub_proxy,
     )
 
 
@@ -447,16 +534,17 @@ def cmd_config(args) -> int:
         print(err("aktif profil yok; once 'cloudx register'"))
         return 1
 
-    if args.country and not args.via:
+    if args.country and not args.via and not getattr(args, "sub", ""):
         code, name, _ = normalize_country(args.country)
-        print(warn("cikis ulkesi secimi icin orta-vekil gerekli (%s)."
+        print(warn("cikis ulkesi secimi icin orta hop gerekli (%s)."
                    % (name or code)))
-        print(dim("  Ulkeye ozgu cikis icin: --via socks5://<hedef-ulke-vekil>"))
-        print(dim("  Vekil bulmak icin: cloudx proxies --country %s" % code))
+        print(dim("  --via socks5://<hedef-ulke-vekil>   veya   --sub <ad>"))
+        print(dim("  Abonelik/vik bulmak icin: cloudx proxies --country %s" % code))
         print(dim("  Kararli yontem: cloudx relay --country %s" % code))
         print()
 
-    options = _options(args)
+    with _messages_to_stderr():
+        options = _options(args, with_sub=True)
     try:
         text = export(record, args.format, options)
     except ValueError as exc:
@@ -464,11 +552,14 @@ def cmd_config(args) -> int:
         return 1
 
     if args.do_print or not args.out:
+        # Yapilandirma metni stdout'ta saf kalir; ipuclari stderr'e gider.
+        with _messages_to_stderr():
+            if not args.out:
+                print()
+                print(dim("  Dosyaya yazmak icin: cloudx config -f %s -o %s"
+                          % (args.format,
+                             filename_for(record, args.format))))
         print(text)
-        if not args.out:
-            print()
-            print(dim("  Dosyaya yazmak icin: cloudx config -f %s -o %s"
-                      % (args.format, filename_for(record, args.format))))
         return 0
 
     with open(args.out, "w", encoding="utf-8") as handle:
@@ -498,13 +589,14 @@ def cmd_connect(args) -> int:
         print(warn("--country %s icin --via veya --endpoint-host gerekli"
                    % (name or code)))
 
-    options = _options(args)
-    if options.via_proxy and args.runner in ("auto", "wg"):
+    with _messages_to_stderr():
+        options = _options(args, with_sub=True)
+    if (options.via_proxy or options.sub_proxy) and \
+            args.runner in ("auto", "wg"):
         print(err("wg-quick orta-vekil zincirini desteklemez."))
-        print(dim("  Kullanin: cloudx connect --runner singbox --via %s"
-                  % options.via_proxy))
-        print(dim("  ya da   : cloudx config -f singbox --via %s -o cb.json"
-                  % options.via_proxy))
+        print(dim("  Kullanin: cloudx connect --runner singbox "
+                  "--via <socks5://...> veya --sub <ad>"))
+        print(dim("  ya da   : cloudx config -f singbox --sub <ad> -o cb.json"))
         return 2
 
     runner = args.runner
@@ -918,6 +1010,111 @@ def _short_error(exc: Exception, limit: int = 200) -> str:
     return text[:limit] + ("..." if len(text) > limit else "")
 
 
+def cmd_sub(args) -> int:
+    """Abonelik (sub) yonetimi: add / list / remove / fetch / use."""
+    action = getattr(args, "sub_command", "") or ""
+    store = SubStore()
+
+    if action == "add":
+        try:
+            entry = store.add(args.url, name=args.name)
+        except ValueError as exc:
+            print(err(str(exc)))
+            return 2
+        print(ok("abonelik eklendi: %s" % entry["name"]))
+        print(dim("  url: %s" % entry["url"]))
+        print(info("Siradaki adim: cloudx sub fetch"))
+        return 0
+
+    if action == "list":
+        entries = store.all()
+        if not entries:
+            print(info("Ekli abonelik yok."))
+            print(dim("  Ornek: cloudx sub add https://example.com/sub"))
+            return 0
+        print_header("%d abonelik" % len(entries))
+        for entry in entries:
+            marker = "*" if entry["name"] == store.data.get("active") else " "
+            last = entry.get("last_fetch") or 0
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last)) \
+                if last else "henuz cekilmedi"
+            print(" %s %-16s %-40s %s (%d proxy)"
+                  % (marker, entry["name"], entry["url"][:40], when,
+                     entry.get("count", 0)))
+        print()
+        print(dim("  (*) varsayilan. Degistirmek icin: cloudx sub use <ad>"))
+        return 0
+
+    if action == "remove":
+        if store.remove(args.name):
+            print(ok("kaldirildi: %s" % args.name))
+            return 0
+        print(err("abonelik bulunamadi: %s" % args.name))
+        return 1
+
+    if action == "use":
+        try:
+            store.set_active(args.name)
+        except KeyError as exc:
+            print(err(str(exc)))
+            return 1
+        print(ok("varsayilan abonelik: %s" % args.name))
+        return 0
+
+    if action == "fetch":
+        ref = args.ref or (store.active or {}).get("name", "")
+        if not ref:
+            print(err("abonelik adi/URL verin veya once 'cloudx sub add'"))
+            return 2
+        try:
+            name, proxies = resolve_subscription(ref, timeout=args.timeout)
+        except (KeyError, ValueError) as exc:
+            print(err(str(exc)))
+            return 1
+        if not proxies:
+            print(warn("abonelikte proxy bulunamadi"))
+            return 3
+
+        wanted, wanted_name, known = normalize_country(args.country)
+        print_header("Abonelik '%s': %d proxy" % (name, len(proxies)))
+        summary = country_summary(proxies)
+        if summary:
+            print(info("Ulkeler: %s" % ", ".join(
+                "%s:%d" % (code, count) for code, count in summary.items())))
+            print()
+
+        if args.check:
+            print(info("Canlilik kontrolu yapiliyor (TCP/TLS)..."))
+            from .subs import filter_alive
+            proxies = filter_alive(proxies, timeout=args.check_timeout)
+            print(info("%d proxy canli" % len(proxies)))
+            print()
+
+        selected = select_sub(proxies, country=args.country,
+                              require_udp=not args.all, limit=args.limit)
+        if not selected:
+            print(warn("Filtreye uygun proxy yok (ulke=%s, udp gerekli=%s)"
+                       % (args.country or "-", not args.all)))
+            print(dim("  --all ile UDP yetenegi belirsiz olanlari da gosterin"))
+            return 3
+
+        print(info("Kullanilabilir orta hop'lar (ilk %d):" % len(selected)))
+        for entry in selected[:args.limit]:
+            print("  %s" % entry.label())
+        print()
+        print(info("Kullanim:"))
+        print("  cloudx connect --runner singbox --sub %s --country %s"
+              % (name, args.country or "CC"))
+        print("  cloudx config -f singbox --sub %s --country %s -o cb.json"
+              % (name, args.country or "CC"))
+        print(info("Dogrula: cloudx trace   (beklenen colo=%s)"
+                   % (args.country.upper() if args.country else "?")))
+        return 0
+
+    print(err("bilinmeyen islem: %s (add/list/remove/fetch/use)" % action))
+    return 2
+
+
 # --------------------------------------------------------------------------
 # Komut semasi
 # --------------------------------------------------------------------------
@@ -939,6 +1136,7 @@ COMMANDS = {
     "license": cmd_license,
     "proxies": cmd_proxies,
     "relay": cmd_relay,
+    "sub": cmd_sub,
     "serve": cmd_serve,
     "doctor": cmd_doctor,
 }

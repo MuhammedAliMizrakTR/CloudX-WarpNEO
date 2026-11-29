@@ -21,6 +21,12 @@ from .exporters import ExportOptions, export, filename_for
 from .geo import COUNTRIES, normalize_country, popular_exit_countries
 from .proxies import discover as proxy_discover
 from .store import ProfileStore
+from .subs import (
+    SubStore,
+    country_summary,
+    resolve_subscription,
+    select as select_sub,
+)
 from .wireguard import new_private_key, public_key
 
 PAGE = r"""<!DOCTYPE html>
@@ -101,7 +107,27 @@ border:1px solid var(--line);color:var(--mut)}
 </section>
 
 <section class="card">
-  <h2>3. Cikis ulkesi</h2>
+  <h2>3. Abonelik (sub) &mdash; VPS gerekmez</h2>
+  <p class="hint">GitHub'da paylasilan ucretsiz abonelik linklerinden proxy
+  cekin. WireGuard UDP tasiyabilen proxy'ler WARP zincirinin orta hop'u olarak
+  kullanilir &mdash; kendi sunucunuzu kullanmaniz gerekmez.</p>
+  <div class="row">
+    <div><label>Abonelik linki</label>
+      <input id="sub-url" placeholder="https://.../sub"></div>
+    <div><label>Ad (istege bagli)</label>
+      <input id="sub-name" placeholder="ucretsiz"></div>
+    <div><label>&nbsp;</label><button id="btn-sub-add">Ekle</button></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <div><label>Abonelik sec</label><select id="sub-select"></select></div>
+    <div><label>&nbsp;</label><button class="ghost" id="btn-sub-fetch">Cek &amp; listele</button></div>
+    <div><label>&nbsp;</label><button class="ghost" id="btn-sub-remove">Kaldir</button></div>
+  </div>
+  <pre id="sub-out" class="mut">Abonelik ekleyip "Cek &amp; listele"ye basin.</pre>
+</section>
+
+<section class="card">
+  <h2>4. Cikis ulkesi</h2>
   <p class="hint">WARP'in cikis ulkesi dogrudan secilemez. Trafik Cloudflare
   agina girdigi yeri degistirmek icin hedef ulkedeki bir orta-vekil
   (SOCKS5) ya da bir VPS relay gerekir.</p>
@@ -115,7 +141,7 @@ border:1px solid var(--line);color:var(--mut)}
 </section>
 
 <section class="card">
-  <h2>4. Yapilandirma indir</h2>
+  <h2>5. Yapilandirma indir</h2>
   <div class="row">
     <div><label>Format</label><select id="format">
       <option value="wg">wg-quick (.conf)</option>
@@ -130,7 +156,7 @@ border:1px solid var(--line);color:var(--mut)}
 </section>
 
 <section class="card">
-  <h2>5. Uc nokta taramasi &amp; dogrulama</h2>
+  <h2>6. Uc nokta taramasi &amp; dogrulama</h2>
   <p class="hint">Tarama gercek WireGuard el sikismasi gonderir; yalnizca
   kayitli cihazi kabul eden uc noktalar yanit verir.</p>
   <div class="row">
@@ -233,10 +259,79 @@ $('btn-find').onclick = async () => {
   $('btn-find').disabled = false;
 };
 
+async function refreshSubs() {
+  const r = await api('/api/subs');
+  const sel = $('sub-select');
+  sel.textContent = '';
+  for (const s of r.subscriptions) {
+    const opt = document.createElement('option');
+    opt.value = s.name;
+    opt.textContent = s.name + ' (' + (s.count || 0) + ' proxy)';
+    if (s.name === r.active) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  if (!r.subscriptions.length) {
+    const opt = document.createElement('option');
+    opt.textContent = 'abonelik yok';
+    sel.appendChild(opt);
+  }
+}
+
+$('btn-sub-add').onclick = async () => {
+  const url = $('sub-url').value.trim();
+  if (!url) { show('sub-out', 'Abonelik linki gerekli.'); return; }
+  $('btn-sub-add').disabled = true;
+  try {
+    const r = await api('/api/subs', {action: 'add', url: url,
+                                      name: $('sub-name').value.trim()});
+    show('sub-out', 'Eklendi: ' + r.subscription.name);
+    $('sub-url').value = '';
+    refreshSubs();
+  } catch (e) { show('sub-out', 'HATA: ' + e.message); }
+  $('btn-sub-add').disabled = false;
+};
+
+$('btn-sub-remove').onclick = async () => {
+  const name = $('sub-select').value;
+  if (!name) return;
+  try {
+    await api('/api/subs', {action: 'remove', name: name});
+    show('sub-out', 'Kaldirildi: ' + name);
+    refreshSubs();
+  } catch (e) { show('sub-out', 'HATA: ' + e.message); }
+};
+
+$('btn-sub-fetch').onclick = async () => {
+  const name = $('sub-select').value;
+  if (!name) { show('sub-out', 'Once abonelik ekleyin.'); return; }
+  $('btn-sub-fetch').disabled = true;
+  show('sub-out', 'Abonelik cekiliyor: ' + name + ' ...');
+  try {
+    const r = await api('/api/subs-fetch', {
+      ref: name, country: $('country').value, limit: 40});
+    const rows = r.proxies.map(p =>
+      (p.country || '??') + '  ' + (p.name || p.url).substring(0, 26) +
+      '  [' + p.scheme + ']  ' + (p.udp ? 'UDP:evet' : 'UDP:belirsiz'))
+      .join('\n');
+    const lines = Object.entries(r.countries || {})
+      .map(([c, n]) => c + ':' + n);
+    show('sub-out',
+      'Abonelik: ' + r.name + '  (' + r.total + ' proxy)\n' +
+      'Ulkeler: ' + lines.join(', ') + '\n\n' +
+      (rows || 'Bu filtreye uygun proxy yok. Baska ulke secin.') +
+      '\n\nIpucu: "Yapilandirma indir" bolumunde sing-box secin;' +
+      ' abonelik otomatik olarak orta hop yapilir.');
+  } catch (e) { show('sub-out', 'HATA: ' + e.message); }
+  $('btn-sub-fetch').disabled = false;
+};
+
+refreshSubs();
+
 $('btn-export').onclick = async () => {
   const fmt = $('format').value;
   const r = await api('/api/export', {
-    format: fmt, country: $('country').value, via: $('via').value.trim()});
+    format: fmt, country: $('country').value, via: $('via').value.trim(),
+    sub: $('sub-select').value});
   const blob = new Blob([r.content], {type: 'text/plain'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = r.filename; a.click();
@@ -245,7 +340,7 @@ $('btn-export').onclick = async () => {
 $('btn-preview').onclick = async () => {
   const r = await api('/api/export', {
     format: $('format').value, country: $('country').value,
-    via: $('via').value.trim()});
+    via: $('via').value.trim(), sub: $('sub-select').value});
   show('export-out', r.content);
 };
 
@@ -331,6 +426,8 @@ class _Handler(BaseHTTPRequestHandler):
                 code: COUNTRIES[code] for code in popular_exit_countries()}})
         elif path == "/api/health":
             self._send_json({"status": "ok", "version": __version__})
+        elif path == "/api/subs":
+            self._handle_subs_list()
         else:
             self._send_json({"error": "bulunamadi: %s" % path}, status=404)
 
@@ -346,6 +443,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._handle_scan(body)
             elif path == "/api/proxies":
                 self._handle_proxies(body)
+            elif path == "/api/subs":
+                self._handle_subs_post(body)
+            elif path == "/api/subs-fetch":
+                self._handle_subs_fetch(body)
             elif path == "/api/apply-endpoint":
                 self._handle_apply_endpoint(body)
             else:
@@ -422,12 +523,30 @@ class _Handler(BaseHTTPRequestHandler):
         if not record:
             self._send_json({"error": "aktif profil yok"}, status=400)
             return
+        sub_proxy = None
+        if body.get("sub"):
+            try:
+                _, proxies = resolve_subscription(
+                    body["sub"], timeout=float(body.get("timeout", 20.0)))
+                candidates = select_sub(
+                    proxies, country=body.get("country", ""),
+                    require_udp=True, limit=30)
+                if not candidates:
+                    candidates = select_sub(proxies,
+                                           country=body.get("country", ""),
+                                           require_udp=False, limit=30)
+                if candidates:
+                    sub_proxy = candidates[0]
+            except (KeyError, ValueError) as exc:
+                self._send_json({"error": str(exc)}, status=502)
+                return
         options = ExportOptions(
             via_proxy=body.get("via", ""),
             exit_country=body.get("country", ""),
             endpoint_host=body.get("endpoint_host", ""),
             endpoint_port=int(body.get("endpoint_port") or 0),
-            interface_name=body.get("interface", "cloudx0"))
+            interface_name=body.get("interface", "cloudx0"),
+            sub_proxy=sub_proxy)
         fmt = body.get("format", "wg")
         content = export(record, fmt, options)
         self._send_json({
@@ -477,6 +596,64 @@ class _Handler(BaseHTTPRequestHandler):
                              "country": e.country, "tcp_ok": e.tcp_ok,
                              "udp_ok": e.udp_ok, "rtt_ms": e.rtt_ms,
                          } for e in entries]})
+
+    def _handle_subs_list(self):
+        store = SubStore()
+        self._send_json({"subscriptions": store.all(),
+                         "active": store.data.get("active", "")})
+
+    def _handle_subs_post(self, body: Dict[str, Any]):
+        action = body.get("action", "add")
+        store = SubStore()
+        if action == "add":
+            entry = store.add(body.get("url", ""), name=body.get("name", ""))
+            self._send_json({"ok": True, "subscription": entry,
+                             "subscriptions": store.all()})
+        elif action == "remove":
+            removed = store.remove(body.get("name", ""))
+            if not removed:
+                self._send_json({"error": "abonelik bulunamadi"}, status=404)
+                return
+            self._send_json({"ok": True, "subscriptions": store.all()})
+        elif action == "use":
+            try:
+                store.set_active(body.get("name", ""))
+            except KeyError:
+                self._send_json({"error": "abonelik bulunamadi"}, status=404)
+                return
+            self._send_json({"ok": True, "active": store.data.get("active")})
+        else:
+            self._send_json({"error": "bilinmeyen islem: %s" % action},
+                            status=400)
+
+    def _handle_subs_fetch(self, body: Dict[str, Any]):
+        ref = body.get("ref") or ""
+        if not ref:
+            store = SubStore()
+            ref = (store.active or {}).get("name", "")
+        if not ref:
+            self._send_json({"error": "abonelik yok"}, status=400)
+            return
+        try:
+            name, proxies = resolve_subscription(
+                ref, timeout=float(body.get("timeout", 20.0)))
+        except (KeyError, ValueError) as exc:
+            self._send_json({"error": str(exc)}, status=502)
+            return
+        entries = select_sub(proxies, country=body.get("country", ""),
+                             require_udp=not body.get("allow_tcp_only", False),
+                             limit=int(body.get("limit", 40)))
+        self._send_json({
+            "name": name,
+            "total": len(proxies),
+            "countries": country_summary(proxies),
+            "proxies": [{
+                "scheme": e.scheme, "name": e.name, "host": e.host,
+                "port": e.port, "country": e.country,
+                "udp": e.udp_capable(), "note": e.udp_note(),
+                "url": e.raw_uri(),
+            } for e in entries],
+        })
 
     def _handle_apply_endpoint(self, body: Dict[str, Any]):
         store = ProfileStore()

@@ -162,6 +162,54 @@ COLO_LOCATIONS: Dict[str, Tuple[str, str]] = {
 }
 
 
+# ISO 3166-1 alpha-2 -> Ingilizce ulke adi (abonelik adlarinda sik kullanilir)
+COUNTRIES_EN: Dict[str, str] = {
+    "TR": "Turkey", "DE": "Germany", "NL": "Netherlands",
+    "GB": "United Kingdom", "UK": "United Kingdom", "FR": "France",
+    "IE": "Ireland", "BE": "Belgium", "LU": "Luxembourg", "CH": "Switzerland",
+    "AT": "Austria", "CZ": "Czechia", "CZ": "Czech Republic", "PL": "Poland",
+    "SK": "Slovakia", "HU": "Hungary", "RO": "Romania", "BG": "Bulgaria",
+    "GR": "Greece", "RS": "Serbia", "HR": "Croatia", "SI": "Slovenia",
+    "MK": "North Macedonia", "ME": "Montenegro", "AL": "Albania",
+    "BA": "Bosnia", "MD": "Moldova", "UA": "Ukraine", "RU": "Russia",
+    "BY": "Belarus", "LT": "Lithuania", "LV": "Latvia", "EE": "Estonia",
+    "FI": "Finland", "SE": "Sweden", "NO": "Norway", "DK": "Denmark",
+    "IS": "Iceland", "PT": "Portugal", "ES": "Spain", "IT": "Italy",
+    "MT": "Malta", "CY": "Cyprus", "IL": "Israel", "PS": "Palestine",
+    "LB": "Lebanon", "JO": "Jordan", "SA": "Saudi Arabia", "AE": "UAE",
+    "QA": "Qatar", "KW": "Kuwait", "BH": "Bahrain", "OM": "Oman",
+    "YE": "Yemen", "IQ": "Iraq", "IR": "Iran", "SY": "Syria", "EG": "Egypt",
+    "LY": "Libya", "TN": "Tunisia", "DZ": "Algeria", "MA": "Morocco",
+    "SD": "Sudan", "ET": "Ethiopia", "KE": "Kenya", "TZ": "Tanzania",
+    "UG": "Uganda", "NG": "Nigeria", "GH": "Ghana", "SN": "Senegal",
+    "CI": "Ivory Coast", "CM": "Cameroon", "ZA": "South Africa",
+    "US": "United States", "USA": "United States", "CA": "Canada",
+    "MX": "Mexico", "GT": "Guatemala", "PA": "Panama", "BS": "Bahamas",
+    "DO": "Dominican Republic", "PR": "Puerto Rico", "JM": "Jamaica",
+    "TT": "Trinidad", "CO": "Colombia", "VE": "Venezuela", "EC": "Ecuador",
+    "PE": "Peru", "BR": "Brazil", "CL": "Chile", "AR": "Argentina",
+    "UY": "Uruguay", "PY": "Paraguay", "BO": "Bolivia", "CR": "Costa Rica",
+    "JP": "Japan", "KR": "South Korea", "Korea": "South Korea",
+    "CN": "China", "HK": "Hong Kong", "TW": "Taiwan", "MO": "Macau",
+    "MN": "Mongolia", "SG": "Singapore", "MY": "Malaysia", "TH": "Thailand",
+    "VN": "Vietnam", "KH": "Cambodia", "LA": "Laos", "MM": "Myanmar",
+    "BD": "Bangladesh", "IN": "India", "PK": "Pakistan", "LK": "Sri Lanka",
+    "NP": "Nepal", "BT": "Bhutan", "MV": "Maldives", "KZ": "Kazakhstan",
+    "UZ": "Uzbekistan", "KG": "Kyrgyzstan", "TJ": "Tajikistan",
+    "TM": "Turkmenistan", "AZ": "Azerbaijan", "GE": "Georgia",
+    "AM": "Armenia", "AF": "Afghanistan", "AU": "Australia",
+    "NZ": "New Zealand", "FJ": "Fiji", "PG": "Papua", "ID": "Indonesia",
+    "PH": "Philippines", "BN": "Brunei", "TL": "Timor",
+}
+
+# Turkce + Ingilizce ad -> kod (abonelik adi tahmini icin)
+COUNTRY_WORD_INDEX: Dict[str, str] = {}
+for _code, _name in COUNTRIES.items():
+    COUNTRY_WORD_INDEX.setdefault(_name.upper(), _code)
+for _code, _name in COUNTRIES_EN.items():
+    COUNTRY_WORD_INDEX.setdefault(_name.upper(), _code)
+
+
 def normalize_country(code: str) -> Tuple[str, str, bool]:
     """'de' / 'DE' -> ('DE', 'Almanya', bilinen_mi)."""
     code = (code or "").strip().upper()

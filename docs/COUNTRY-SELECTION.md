@@ -45,31 +45,58 @@ mümkündür — ve çıkış ülkesi tam olarak buna bağlıdır.
 Yani: **WARP uç noktasına hangi ülkeden bağlanırsanız, o ülkeden
 çıkarsınız.**
 
-## Yöntem A: hedef ülkede VPS relay (önerilen)
+## Yöntem A: ücretsiz abonelik (sub) proxy zinciri — önerilen, VPS yok
 
-En kararlı yöntem. Küçük bir VPS (1 vCPU / 1 GB) yeterlidir.
+İşte kabul kriterine uyan yöntem: **hiçbir sunucu kirmanız gerekmez.**
+GitHub'da paylaşılan ücretsiz abonelik linklerinden hedef ülkedeki
+proxy'leri çeker, UDP taşıyabilenleri seçer ve WARP'i onun arkasına koyar.
 
 ```bash
-# 1) Hedef ülkedeki VPS'te:
-cloudx relay --country DE -o relay.sh
-bash relay.sh
+# 1) Ücretsiz abonelik linkini ekle
+cloudx sub add https://example.com/free-sub -n ucretsiz
 
-# 2) İstemcide:
-cloudx connect --endpoint-host <VPS_IP> --endpoint-port 2408
+# 2) Hedef ülkedeki proxy'leri listele
+cloudx sub fetch --country DE --udp-only
 
-# 3) Doğrula:
+# 3) Zincirli yapılandırma üret
+cloudx config -f singbox --sub ucretsiz --country DE -o cloudx-de.json
+
+# 4) Doğrula
 cloudx trace
 ```
 
-`socat` ile basit UDP yönlendirme kurulur (`cloudx-relay.service`).
-Daha düşük gecikme isterseniz `--method iptables` kullanın (DNAT tabanlı,
-ama kaynak IP'yi değiştirir).
-
-### Beklenen sonuç
+🧱 2. Çalışma zinciri şöyledir:
 
 ```
-colo=FRA, loc=DE, warp=on
+istemci ──► exit-proxy (abonelik proxy'si, DE) ──► WARP uç noktası ──► internet (DE)
 ```
+
+sing-box çıktısında `warp` outbound'unun `detour` alanı `exit-proxy`
+olur; Xray çıktısında karşılığı `dialerProxy`'dir.
+Clash.Meta bu zinciri desteklemez, açıkça sing-box kullanmanızı ister.
+
+### Neden ücretsiz proxy yeterli olur?
+
+WARP'in kendisi şifreli ve ücretsizdir; orta hop'un tek görevi,
+WARP uç noktasına **UDP taşıyabilecek** bir üçüncü ülkeden
+girmektir. Buna çok düşük bant genişliği yeterir; ücretsiz topluluk
+proxy'leri bunu karşılar. Dezavantajı: proxy ölür, adres değişir.
+Bu yüzden `cloudx sub fetch` her çağrıldığında listeyi yeniden çeker.
+
+### UDP tablosu
+
+| Şema | UDP | Not |
+|---|---|---|
+| `socks5` | evet | UDP ASSOCIATE; her sunucu desteklemez |
+| `ss` | evet | UDP relay varsayılan açık |
+| `trojan` | evet | TLS üzerinden UDP relay |
+| `vless` + `xtls-rprx-vision` | evet | vision akışı UDP taşır |
+| `vless` (ws/grpc) | belirsiz | çoğunlukla UDP taşımaz |
+| `vmess` | belirsiz | yapılandırmaya bağlı |
+| `hysteria2` / `tuic` | evet | QUIC tabanlı |
+| `http` / `https` | **hayır** | CONNECT yalnızca TCP |
+
+`--udp-only` bayrağı yalnızca kesin UDP taşıyıcıları bırakır.
 
 ## Yöntem B: SOCKS5 orta-vekil zinciri
 
@@ -127,7 +154,7 @@ WARP uç noktasına ulaşır.
 Ücretsiz vekiller dakikalar içinde ölür, bant genişliği düşüktür ve
 çoğu UDP aktarımını desteklemez. Kısa süreli kullanım için uygundur.
 
-## Yöntem C: Xray / Clash ile de aynı zincir
+## Yöntem C: Xray / Clash ile de aynı zincir (abonelik destekli)
 
 ```bash
 cloudx config -f xray   --country DE --via socks5://<host:port> -o xray.json
@@ -167,6 +194,32 @@ OK  WARP etkin (warp=on)
 | Çıkış ülkesini belirlemek | ✅ (giriş ülkesi = çıkış ülkesi) |
 | WARP+ hızlandırmasını ücretsiz almak | ❌ (lisans gerekir) |
 | Sürekli sabit IP | ❌ (Cloudflare atar) |
+
+## Yöntem D: hedef ülkede VPS relay (isteğe bağlı)
+
+Sunucusuz yöntemler yetmezse (proxy'ler hepsi öldüğünde, sürekli
+kararlı çıkış istediğinde) klasik relay:
+
+```bash
+# 1) Hedef ülkedeki VPS'te:
+cloudx relay --country DE -o relay.sh
+bash relay.sh
+
+# 2) İstemcide:
+cloudx connect --endpoint-host <VPS_IP> --endpoint-port 2408
+
+# 3) Doğrula:
+cloudx trace
+```
+
+`socat` ile basit UDP yönlendirme kurulur (`cloudx-relay.service`). Daha
+düşük gecikme isterseniz `--method iptables` kullanın.
+
+### Beklenen sonuç
+
+```
+colo=FRA, loc=DE, warp=on
+```
 
 ## Pratik öneri
 

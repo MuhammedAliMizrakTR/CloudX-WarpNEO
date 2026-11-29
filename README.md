@@ -22,7 +22,7 @@ tek dosyalık yerel web arayüzü içerir.
 | **WireGuard profili üretimi** | Kayıttan dönen adres/anahtar/uc-nokta bilgisiyle `wg-quick` uyumlu profil. |
 | **Çoklu istemci desteği** | `wg-quick`, sing-box, Xray-core, Clash.Meta yapılandırmaları üretir. |
 | **Gerçek uç nokta taraması** | WARP uç noktalarına **geçerli bir WireGuard el sıkışması** gönderip yanıtı ölçer (bkz. §5). Sansürlü ağda hangi IP/port açık, protokol düzeyinde tespit edilir. |
-| **Çıkış ülkesi seçimi** | Orta-vekil (SOCKS5) zinciri veya hedef ülkedeki VPS relay'ı ile. Bkz. §4. |
+| **Çıkış ülkesi seçimi** | Ücretsiz abonelik (sub) proxy zinciri, ücretsiz SOCKS5 orta-vekil veya isteğe bağlı VPS relay. **Sunucu kirmanız gerekmez.** Bkz. §4. |
 | **Sansür dayanıklılığı** | API IP sabitleme (DNS zehirlenmesi), vekil üzerinden kayıt, ToS/hatayı insan okunur ipuçlarına çeviren hata ayıklama. |
 | **Yerel web arayüzü** | Tarayıcıdan tek tıkla kayıt, yapılandırma indirme, tarama, doğrulama. |
 
@@ -85,6 +85,15 @@ cd CloudX-WarpNEO
 python3 -m cloudx_warpneo register
 ```
 
+### Ücretsiz abonelik ile ülke seçimi (VPS gerekmez)
+
+```bash
+cloudx sub add https://example.com/free-sub       # ücretsiz abonelik ekle
+cloudx sub fetch --country DE                     # Almanya çıkışlı proxy'ler
+cloudx config -f singbox --sub https://example.com/free-sub \
+    --country DE -o cloudx-de.json                # zincir: WARP ← orta hop
+```
+
 ### Web arayüzü ile
 
 ```bash
@@ -100,22 +109,44 @@ WARP'in çıkış ülkesi, trafiğin Cloudflare ağına **girdiği** nokta
 tarafından belirlenir. Ülke seçmek için giriş noktasını değiştirmeniz
 gerekir:
 
-| Yöntem | Kararlı mı? | Maliyet | Komut |
-|---|---|---|---|
-| **Hedef ülkede VPS + relay** | ✅ Evet | ~3-5 €/ay | `cloudx relay --country DE` |
-| **SOCKS5 orta-vekil zinciri** | ⚠️ Ücretsiz vekiller kararsız | Ücretsiz/ücretli | `cloudx connect --runner singbox --via socks5://host:port` |
-| **Doğrudan WARP** | ➖ En yakın veri merkezi | Ücretsiz | `cloudx connect` |
+| Yöntem | Kararlı mı? | Maliyet | Sunucu | Komut |
+|---|---|---|---|---|
+| **Ücretsiz abonelik (sub) proxy zinciri** | ⚠️ Ücretsiz proxy'ler döner, ama **VPS gerekmez** | Ücretsiz | ❌ | `cloudx config -f singbox --sub <link> --country DE` |
+| **SOCKS5 orta-vekil zinciri** | ⚠️ Ücretsiz vekiller kararsız | Ücretsiz/ücretli | ❌ | `cloudx connect --runner singbox --via socks5://host:port` |
+| Hedef ülkede VPS + relay | ✅ Evet | ~3-5 €/ay | ⚠️ Gerekir | `cloudx relay --country DE` |
+| **Doğrudan WARP** | ➖ En yakın veri merkezi | Ücretsiz | ❌ | `cloudx connect` |
 
-### Yöntem A: VPS relay (önerilen)
+> **Kabul kriteri: sunucusuz.** Bu proje VDS/VPS kullanımını zorunlu
+> tutmaz. Yöntem A ve B tamamen ücretsiz topluluk kaynaklarıyla çalışır;
+> VPS relay yalnızca *isteğe bağlı* bir seçenektir.
+
+### Yöntem A: Ücretsiz abonelik (sub) proxy — VPS gerekmez
 
 ```bash
-# Hedef ülkedeki VPS'te (örn. Almanya):
-cloudx relay --country DE -o relay.sh && bash relay.sh
+# GitHub'da paylaşılan ücretsiz abonelik linkini ekle
+cloudx sub add https://example.com/free-sub
 
-# İstemcide:
-cloudx connect --endpoint-host <VPS_IP> --endpoint-port 2408
-cloudx trace      # colo=FRA olmalı
+# Almanya çıkışlı proxy'leri listele
+cloudx sub fetch --country DE
+
+# Zinciri kur: abonelik proxy'si orta hop, WARP onun arkasında
+cloudx config -f singbox --sub https://example.com/free-sub --country DE -o cloudx-de.json
 ```
+
+`cloudx sub`; base64 liste, düz URI listesi ve Clash YAML formatındaki
+abonelikleri çözebilir. Desteklenen şemalar: `vmess`, `vless`, `trojan`,
+`ss`, `ssr`, `socks5`, `http(s)`, `hysteria2`, `tuic`. Ülke bilgisi bayrak
+emojisinden (`🇩🇪`), kod biçiminden (`DE-01`, `NL_02`) veya
+tam adından (`Germany`, `Netherlands`) okunur.
+
+Üretilen sing-box yapılandırmasında `warp` outbound'unun `detour` alanı
+`exit-proxy` olur; Xray çıktısında `dialerProxy`. Clash.Meta zinciri
+desteklemez ve açıkça **sing-box kullanmanızı ister**.
+
+> ⚠️ **UDP şarttır.** WARP, WireGuard olduğu için UDP taşımayan bir proxy
+> üzerinden çalışmaz. `cloudx sub fetch --udp-only` yalnızca kesin UDP
+> taşıyıcıları (socks5 / ss / trojan / vless+vision / hysteria2 / tuic)
+> bırakır. Bir ülkede hiç UDP taşıyıcı yoksa bağlantı kurulamaz.
 
 ### Yöntem B: SOCKS5 orta-vekil
 
@@ -131,7 +162,22 @@ cloudx connect --runner singbox --via socks5://<host:port>
 **ülkesini Cloudflare trace üzerinden belirler** ve UDP aktarımını
 `1.1.1.1` DNS ile test eder — yani WARP taşıyabilecek vekilleri ayıklar.
 
-Ayrıntılar: [`docs/COUNTRY-SELECTION.md`](docs/COUNTRY-SELECTION.md)
+### Yöntem C: VPS relay — isteğe bağlı
+
+Sunucusuz yöntemler yeterli olmadığında (sürekli çalışan kararlı çıkış
+istediğinde) klasik relay yine kullanılabilir:
+
+```bash
+# Hedef ülkede VPS (örn. Almanya):
+cloudx relay --country DE -o relay.sh && bash relay.sh
+
+# İstemcide:
+cloudx connect --endpoint-host <VPS_IP> --endpoint-port 2408
+cloudx trace      # colo=FRA olmalı
+```
+
+Ayrıntılar: [`docs/COUNTRY-SELECTION.md`](docs/COUNTRY-SELECTION.md),
+kullanım kılavuzu: [`docs/USAGE.md`](docs/USAGE.md)
 
 ---
 
@@ -180,11 +226,12 @@ cloudx rm <id>
 cloudx import <dosya.conf>       # wg-quick profili içe aktar
 
 cloudx config -f wg|singbox|xray|clash|json [-o DOSYA] [--print]
-                [--country CC] [--via socks5://...]
+                [--country CC] [--via socks5://...] [--sub URL|AD]
                 [--endpoint-host IP] [--endpoint-port P]
                 [--interface AD] [--dns ...] [--mtu N]
 cloudx connect [--runner wg|singbox|xray|print] [--iface cloudx0]
-                [--country CC] [--via ...] [--endpoint-host IP] [--dry-run]
+                [--country CC] [--via ...] [--sub URL|AD]
+                [--endpoint-host IP] [--dry-run]
 cloudx disconnect [--iface cloudx0]
 
 cloudx check [--country CC]      # bağlantı + çıkış doğrulama
@@ -194,7 +241,15 @@ cloudx endpoints                 # API'den güncel uç noktalar
 cloudx license <KEY>             # WARP+ lisansı uygula
 
 cloudx proxies --country CC      # ülkeye göre orta-vekil bul
-cloudx relay --country CC [-o relay.sh] [--method socat|iptables]
+
+cloudx sub add <URL> [-n AD]     # ücretsiz abonelik linki ekle
+cloudx sub list                  # ekli abonelikleri göster
+cloudx sub fetch [--country CC] [--udp-only] [--limit N]
+                                 # abonelikten proxy çek, ülke özeti göster
+cloudx sub use <URL|AD>          # aboneliği aktif yap
+cloudx sub remove <URL|AD>       # aboneliği kaldır
+
+cloudx relay --country CC [-o relay.sh] [--method socat|iptables]   # isteğe bağlı
 
 cloudx serve [--host 0.0.0.0] [--port 8787]   # web arayüzü
 cloudx doctor                    # ortam denetimi
@@ -212,10 +267,14 @@ cloudx_warpneo/
 │                   + IP sabitleme/SNI + SOCKS5/HTTP-CONNECT vekil desteği
 ├── store.py        profil deposu (~/.cloudx-warpneo, 0600 izinli)
 ├── endpoints.py    uç nokta envanteri + gerçek UDP tarayıcı
-├── geo.py          ülke kodları, Cloudflare colo→ülke eşlemesi, çıkış doğrulama
+├── geo.py          ülke kodları (TR+EN), colo→ülke eşlemesi, çıkış doğrulama
+├── subs.py         ücretsiz abonelik çözümleme (vmess/vless/trojan/ss/ssr/
+│                   socks5/http/hysteria2/tuic), ülke tahmini, UDP sınıfı,
+│                   canlılık testi, sing-box/Xray outbound üretimi, SubStore
 ├── proxies.py      ücretsiz SOCKS5 listeleri + UDP aktarım testi
 ├── relay.py        hedef ülkedeki VPS için relay scriptleri
-├── exporters.py    wg / sing-box / Xray / Clash.Meta / JSON üreticileri
+├── exporters.py    wg / sing-box / Xray / Clash / JSON çıktıları
+│                   (sing-box: detour, Xray: dialerProxy zinciri)    wg / sing-box / Xray / Clash.Meta / JSON üreticileri
 ├── cli.py          komut satırı arayüzü
 └── webui.py        tek dosyalık yerel web arayüzü (stdlib http.server)
 ```
