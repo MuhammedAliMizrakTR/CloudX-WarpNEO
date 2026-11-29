@@ -10,8 +10,13 @@ import unittest
 import urllib.parse
 
 from cloudx_warpneo.subs import (
+    SUB_SOURCES,
     SubStore,
     _clean_display,
+    decode_sn_link,
+    guess_country,
+    locate_missing,
+    source_names,
     check_alive,
     classify_udp,
     country_summary,
@@ -418,6 +423,193 @@ class TestUdpNotes(unittest.TestCase):
         entry = parse_uri("http://user:pw@proxy.example.net:8080#XX-01")
         self.assertFalse(entry.udp_capable())
         self.assertIn("UDP", entry.udp_note())
+
+
+SN_LINKS = [
+    ("sn://subscription?eNpFwTEOgCAMAMD2QdLo6GZcfIE7EAQSAYUSdPRzvsvROwCA5XwR"
+     "fi865qOMRFk2YT27qmoxWafIJrLQKdC0-2yapHXI8u7mFDdvCwXpI5WqesEXI-LzAbyu"
+     "HLI",
+     "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt"),
+    ("sn://subscription?eNpjYGBgSElMSnzPyIAAJxkzSkoKiq309YsSy_XSM0sySpNKi1O"
+     "LkvPzSlLzSvSS83P1XRKdEvN1fVJT9cOMghIr_XT98lNSgzMSi1L1cxMz8_STEotTzUw"
+     "YGRkbAVitHbw",
+     "https://raw.githubusercontent.com/DaBao-Lee/V2RayN-NodeShare/main/base64"),
+    ("sn://subscription?eNpFjUEOwjAMBO0HEd-59iHIpKGxlNgo3YpeeSTf4A20J-Y8oyEi"
+     "sqFu-mX68-EKPNeryNBXWgx1u29rGTkcxZFydOnWdIbWM3aZwh-2XKZorWTEkK7mh7OX"
+     "-XYOEnYw8_sHlAMlLw",
+     "https://raw.githubusercontent.com/miladtahanian/Config-Collector/"
+     "main/mixed_iran.txt"),
+]
+
+
+class TestSnLinks(unittest.TestCase):
+    """Telegram 'sn://subscription?<zlib>' kisayollari."""
+
+    def test_decode(self):
+        for link, expected in SN_LINKS:
+            self.assertEqual(decode_sn_link(link), expected)
+
+    def test_rejects_non_sn(self):
+        with self.assertRaises(ValueError):
+            decode_sn_link("https://example.com/sub")
+
+    def test_rejects_empty_payload(self):
+        with self.assertRaises(ValueError):
+            decode_sn_link("sn://subscription?")
+
+    def test_store_add_resolves_sn(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        from pathlib import Path
+        store = SubStore(path=Path(tmp.name) / "subscriptions.json")
+        entry = store.add(SN_LINKS[0][0], name="telegram")
+        self.assertEqual(entry["url"], SN_LINKS[0][1])
+        self.assertEqual(entry["original"], SN_LINKS[0][0])
+        # ayni sn:// tekrar eklenince mükerrer olusmaz
+        again = store.add(SN_LINKS[0][0])
+        self.assertEqual(len(store.all()), 1)
+        self.assertEqual(again["url"], entry["url"])
+
+
+class TestChineseCountryNames(unittest.TestCase):
+    """Cince paylasimcilarin ulke adlari (mibei77, V2CROSS vb.)."""
+
+    def test_full_names(self):
+        cases = {
+            "\u7231\u6c99\u5c3c\u4e9a+V2CROSS.COM": "EE",
+            "\u7f8e\u56fd+Xerox": "US",
+            "\u5357\u975e(mibei77.com)": "ZA",
+            "\u5c3c\u65e5\u5229\u4e9a(mibei77.com)": "NG",
+            "\u585e\u820c\u5c14(mibei77.com)": "SC",
+            "\u4e2d\u56fd 01": "CN",
+            "\u9999\u6e2f": "HK",
+            "\u53f0\u6e7e": "TW",
+            "\u5fb7\u56fd 03": "DE",
+            "\u82ac\u5170": "FI",
+            "\u6c99\u7279\u963f\u62c9\u4f2f 01": "SA",
+        }
+        for name, expected in cases.items():
+            self.assertEqual(guess_country(name), expected, name)
+
+    def test_short_aliases(self):
+        self.assertEqual(guess_country("\u963f\u62c9\u4f2f(mibei77.com)"), "SA")
+        self.assertEqual(guess_country("\u5357\u97e9 02"), "KR")
+        self.assertEqual(guess_country("\u8d8a\u5357 01"), "VN")
+        self.assertEqual(guess_country("\u82f1\u683c\u5170"), "GB")
+
+    def test_no_false_positive_on_latin(self):
+        # 'CROSS' icinde 'RO' gecmez; Latin adlar Cince sozluge takilmaz
+        self.assertEqual(guess_country("CROSS.COM-only"), "")
+        self.assertEqual(guess_country("rastgele"), "")
+
+    def test_longest_name_wins(self):
+        # '\u6c99\u7279\u963f\u62c9\u4f2f' (Suudi) icindeki '\u963f\u62c9\u4f2f' (Arap)
+        # once denenmeli ki SA degil, yine SA ama uzun ad kazanir
+        self.assertEqual(guess_country("\u6c99\u7279\u963f\u62c9\u4f2f"), "SA")
+
+
+class TestSubSources(unittest.TestCase):
+    """Elle kuraturlu kaynak listesi."""
+
+    def test_every_source_has_url_and_note(self):
+        for name, meta in SUB_SOURCES.items():
+            self.assertTrue(meta["url"].startswith("https://"), name)
+            self.assertTrue(meta["note"], name)
+            self.assertTrue(meta["url"].endswith((".txt", ".yaml", ".yml",
+                                                  "base64", "sub")), name)
+
+    def test_names_sorted(self):
+        self.assertEqual(source_names(), sorted(source_names()))
+
+    def test_known_sources_present(self):
+        for expected in ("alirewa", "dabao", "miladtahanian", "pawdroid"):
+            self.assertIn(expected, SUB_SOURCES)
+
+    def test_raw_github_hosts(self):
+        for meta in SUB_SOURCES.values():
+            self.assertIn("raw.githubusercontent.com", meta["url"])
+
+
+class TestLocateMissing(unittest.TestCase):
+    """IP coografyasindan ulke atama (geo_ip taklit edilir)."""
+
+    def test_assigns_from_ip(self):
+        entries = parse_subscription(
+            "socks5://u:p@203.0.113.9:1080#filembad-431\n"
+            "vless://uuid-1@198.51.100.7:443#filembad-430")
+        self.assertTrue(all(e.country == "" for e in entries))
+        import cloudx_warpneo.subs as subs
+        original = subs.geo_ip
+        try:
+            subs.geo_ip = lambda ip, timeout=5.0: (
+                "US" if ip.startswith("203.0.113") else "JP")
+            out = subs.locate_missing(entries, limit=10, timeout=1.0)
+            self.assertEqual([e.country for e in out], ["US", "JP"])
+            self.assertTrue(all(e.geo_guessed for e in out))
+        finally:
+            subs.geo_ip = original
+
+    def test_already_labelled_untouched(self):
+        entries = parse_subscription("socks5://u:p@203.0.113.9:1080#TR-01")
+        import cloudx_warpneo.subs as subs
+        original = subs.geo_ip
+        try:
+            calls = []
+            subs.geo_ip = lambda ip, timeout=5.0: (
+                calls.append(ip) or "US")
+            out = subs.locate_missing(entries, limit=10, timeout=1.0)
+            self.assertEqual(out[0].country, "TR")
+            self.assertFalse(out[0].geo_guessed)
+            self.assertEqual(calls, [])   # etiketli proxy'ye dokunulmaz
+        finally:
+            subs.geo_ip = original
+
+    def test_limit_respected(self):
+        entries = parse_subscription("\n".join(
+            "socks5://u:p@203.0.113.%d:1080#filembad-%d" % (i, i)
+            for i in range(1, 11)))
+        import cloudx_warpneo.subs as subs
+        original = subs.geo_ip
+        try:
+            calls = []
+            subs.geo_ip = lambda ip, timeout=5.0: (
+                calls.append(ip) or "US")
+            subs.locate_missing(entries, limit=3, timeout=1.0)
+            self.assertEqual(len(calls), 3)
+        finally:
+            subs.geo_ip = original
+
+
+class TestRealWorldSubscriptionShapes(unittest.TestCase):
+    """GitHub'daki gercek kaynaklarin bicimleri."""
+
+    def test_chinese_names_full_parse(self):
+        body = "\n".join([
+            "vless://uuid-1@a.example.net:443?security=tls&type=ws"
+            "&sni=a.example.net#%E7%88%B1%E6%B2%99%E5%B0%BC%E4%BA%9A"
+            "+V2CROSS.COM",
+            "trojan://pw@b.example.net:443?sni=b.example.net#%E7%BE%8E%E5%9B%BD"
+            "+Xerox",
+            "ss://" + base64.b64encode(b"aes-256-gcm:pw").decode()
+            + "@c.example.net:8388#%E5%8D%97%E9%9D%9E",
+        ])
+        entries = parse_subscription(body)
+        self.assertEqual([e.country for e in entries], ["EE", "US", "ZA"])
+
+    def test_flag_emoji_suffix(self):
+        body = ("ss://" + base64.b64encode(b"aes-256-gcm:pw").decode()
+                + "@d.example.net:8388#@F1lterbreakerbot-7%20%7C%20%F0%9F%87%A8%F0%9F%87%AD")
+        entries = parse_subscription(body)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].country, "CH")
+
+    def test_bare_names_need_ip_geo(self):
+        body = "\n".join(
+            "vless://uuid-%d@e%d.example.net:443#filembad-%d" % (i, i, i)
+            for i in range(5))
+        entries = parse_subscription(body)
+        self.assertEqual(len(entries), 5)
+        self.assertTrue(all(e.country == "" for e in entries))
 
 
 if __name__ == "__main__":

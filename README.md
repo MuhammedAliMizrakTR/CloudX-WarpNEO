@@ -88,6 +88,10 @@ python3 -m cloudx_warpneo register
 ### Ücretsiz abonelik ile ülke seçimi (VPS gerekmez)
 
 ```bash
+cloudx sub sources               # test edilmiş ücretsiz kaynakları gör
+cloudx sub sources miladtahanian # en büyük listeyi ekle (315+ proxy)
+cloudx sub fetch --locate --country DE
+# ya da kendi linkiniz:
 cloudx sub add https://example.com/free-sub       # ücretsiz abonelik ekle
 cloudx sub fetch --country DE                     # Almanya çıkışlı proxy'ler
 cloudx config -f singbox --sub https://example.com/free-sub \
@@ -242,10 +246,12 @@ cloudx license <KEY>             # WARP+ lisansı uygula
 
 cloudx proxies --country CC      # ülkeye göre orta-vekil bul
 
-cloudx sub add <URL> [-n AD]     # ücretsiz abonelik linki ekle
+cloudx sub add <URL|sn://> [-n AD]   # abonelik/Telegram kısayolu ekle
+cloudx sub sources [AD]         # bilinen ücretsiz kaynakları göster/ekle
 cloudx sub list                  # ekli abonelikleri göster
-cloudx sub fetch [--country CC] [--udp-only] [--limit N]
+cloudx sub fetch [AD] [--country CC] [--udp-only] [--limit N] [--locate]
                                  # abonelikten proxy çek, ülke özeti göster
+                                 # --locate: ülkesi yazılmayanların IP'sinden öğren
 cloudx sub use <URL|AD>          # aboneliği aktif yap
 cloudx sub remove <URL|AD>       # aboneliği kaldır
 

@@ -122,17 +122,68 @@ Desteklenen abonelik biçimleri: `vmess://`, `vless://`, `trojan://`,
 `ss://`, `ssr://`, `socks5://`, `http(s)://`, `hysteria2://`, `tuic://`
 (base64 sarmalanmış liste, düz URI listesi ve Clash YAML `proxies:` akışı).
 
-### 4.1 Ülke nasıl anlaşılır?
+### 4.1 Hazır kaynaklar ve Telegram `sn://` kısayolları
 
-Abonelik adları çoğunlukla İngilizce veya bayrak emojisi içerir. `guess_country()`
-sırayla şunu dener:
+Test edilmiş ücretsiz kaynakların bir listesi hazır:
 
-1. Bayrak emojileri (`🇩🇪` → `DE`)
+```bash
+cloudx sub sources            # bilinen kaynakları göster
+cloudx sub sources alirewa    # doğrudan ekle
+```
+
+Telegram'da dolaşan `sn://subscription?eNp...` kısayolları da
+eklenebilir — içindeki asıl GitHub/abonelik adresi otomatik çözülür:
+
+```bash
+cloudx sub add 'sn://subscription?eNpFwTEOgCAMAMD2QdLo6GZcfIE7EAQ...'
+```
+
+| Kısayol adı | İçerik |
+|---|---|
+| `alirewa` | trojan + vless, 15 dk'da bir güncellenir |
+| `dabao` | vless/ss/socks/trojan/hysteria2, Çince ad + ülke |
+| `miladtahanian` | vless/vmess/ss/trojan, 315+ proxy (en büyük liste) |
+| `pawdroid` | ss/vless/hysteria2, 6 saatte bir |
+| `barry-far` | ss ağırlıklı, 202+ proxy, bayrak emojili adlar |
+| `matin` | 15 dk'da bir, küçük liste |
+| `0xradikal` | vless/vmess/ss, 15 dk'da bir |
+| `kort0881` | Rusya/RU odaklı vless/ss |
+
+Bu kaynaklar topluluk paylaşımıdır; kalıcılık garanti
+edilmez. Bir kaynak ölürse `cloudx sub remove <ad>` ile kaldırıp
+başka birini ekleyin.
+
+### 4.2 Ülke nasıl anlaşılır?
+
+Abonelik adları çoğunlukla İngilizce, bayrak emojisi, Çince veya hiç
+içermez. `guess_country()` sırayla şunu dener:
+
+1. Bayrak emojileri (`🇩🇪` → `DE`, `🇨🇭` → `CH`)
 2. Kod biçimleri (`DE-01`, `NL_02`, `|FR|`, `[SE] 04`)
-3. Tam ülke adları — Türkçe ve İngilizce (`Almanya`/`Germany` → `DE`,
-   `Hollanda`/`Netherlands` → `NL`)
+3. Tam ülke adları — Türkçe, İngilizce ve **Çince**
+   (`Almanya`/`Germany`/`德国` → `DE`, `Hollanda`/`Netherlands`/`荷兰` → `NL`,
+   `美国` → `US`, `爱沙尼亚` → `EE`, `阿拉伯` → `SA`)
 
-### 4.2 Zincir oluşturma (abonelik proxy = orta hop)
+\ u0130pucu: GitHub'daki ücretsiz v2ray listelerinin büyük bölümü
+Çince paylaşımcılardan geliyor (mibei77, V2CROSS); adları `南非`,
+`尼日利亚`, `塞舌尔` gibi biçimdedir.
+
+### 4.3 Ülkesi yazılmamış proxy'ler — IP coğrafyası
+
+Pek çok kaynakta adı sadece `filembad-431` veya `@Alirewa-S1-1`
+olabilir; bu ülke seçimini imkânsız kılar. `--locate` ile bu
+proxy'lerin sunucu IP'sinin ülkesi öğrenilir (ip-api.com — ücretsiz,
+API anahtarı gerekmez):
+
+```bash
+cloudx sub fetch --locate                # ilk 40 proxy'ye uygula
+cloudx sub fetch --locate --locate-limit 100
+```
+
+Bulunan ülkeler `geo_guessed` olarak işaretlenir ve sonraki
+`--country` filtrelerinde kullanılır.
+
+### 4.4 Zincir oluşturma (abonelik proxy = orta hop)
 
 ```bash
 # abonelikteki DE cikisli proxy'yi orta hop yap, WARP'i onun arkasina koy
@@ -150,7 +201,7 @@ python3 -m cloudx_warpneo config -f singbox \
 Xray çıktısında karşılığı `dialerProxy` alanıdır. Clash.Meta çıktısında zincir
 desteklenmez; açık bir hata verilir ve **sing-box kullanmanız istenir**.
 
-### 4.3 UDP gerçekliği
+### 4.5 UDP gerçekliği
 
 WARP, WireGuard protokolü olduğu için **UDP'yi zorunlu tutar**. Abonelik
 proxy'lerinin UDP yeteneği:

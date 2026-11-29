@@ -203,11 +203,66 @@ COUNTRIES_EN: Dict[str, str] = {
 }
 
 # Turkce + Ingilizce ad -> kod (abonelik adi tahmini icin)
+# Abonelik adlarinda sikca gorulen Cince ulke adlari. GitHub'daki ucretsiz
+# v2ray/proxy listelerinin cogu Cince paylasimcilardan geliyor
+# (mibei77, V2CROSS vb.); bu adlar olmadan ulke secimi calismaz.
+COUNTRIES_ZH: Dict[str, str] = {
+    "CN": "\u4e2d\u56fd", "HK": "\u9999\u6e2f", "TW": "\u53f0\u6e7e",
+    "US": "\u7f8e\u56fd", "JP": "\u65e5\u672c", "KR": "\u97e9\u56fd",
+    "SG": "\u65b0\u52a0\u5761", "MY": "\u9a6c\u6765\u897f\u4e9a",
+    "TH": "\u6cf0\u56fd", "VN": "\u8d8a\u5357", "ID": "\u5370\u5ea6\u5c3c\u897f\u4e9a",
+    "PH": "\u83f2\u5f8b\u5bbe", "IN": "\u5370\u5ea6", "PK": "\u5df4\u57fa\u65af\u5766",
+    "BD": "\u5b5f\u52a0\u62c9\u56fd", "KZ": "\u54c8\u8428\u514b\u65af\u5766",
+    "DE": "\u5fb7\u56fd", "FR": "\u6cd5\u56fd", "GB": "\u82f1\u56fd",
+    "NL": "\u8377\u5170", "BE": "\u6bd4\u5229\u65f6", "CH": "\u745e\u58eb",
+    "AT": "\u5965\u5730\u5229", "IT": "\u610f\u5927\u5229", "ES": "\u897f\u73ed\u7259",
+    "PT": "\u8461\u8404\u7259", "SE": "\u745e\u5178", "NO": "\u632a\u5a01",
+    "FI": "\u82ac\u5170", "DK": "\u4e39\u9ea6", "IS": "\u51b0\u5c9b",
+    "IE": "\u7231\u5c14\u5170", "PL": "\u6ce2\u5170", "CZ": "\u6377\u514b",
+    "SK": "\u65af\u6d1b\u4f10\u514b", "HU": "\u5308\u7259\u5229", "RO": "\u7f57\u9a6c\u5c3c\u4e9a",
+    "BG": "\u4fdd\u52a0\u5229\u4e9a", "GR": "\u5e0c\u814a", "HR": "\u514b\u7f57\u5730\u4e9a",
+    "RS": "\u585e\u5c14\u7ef4\u4e9a", "SI": "\u65af\u6d1b\u6587\u5c3c\u4e9a",
+    "UA": "\u4e4c\u514b\u5170", "RU": "\u4fc4\u7f57\u65af", "BY": "\u767d\u4fc4\u7f57\u65af",
+    "LT": "\u7acb\u9676\u5b9b", "LV": "\u62c9\u8131\u7ef4\u4e9a", "EE": "\u7231\u6c99\u5c3c\u4e9a",
+    "LU": "\u5362\u68ee\u5821", "MD": "\u6469\u5c14\u591a\u74e6", "CY": "\u585e\u6d66\u8def\u65af",
+    "MT": "\u9a6c\u8033\u4ed6", "TR": "\u571f\u8033\u5176", "IL": "\u4ee5\u8272\u5217",
+    "AE": "\u963f\u8054\u914b", "SA": "\u6c99\u7279\u963f\u62c9\u4f2f",
+    "QA": "\u5361\u5854\u5c14", "KW": "\u79d1\u5a01\u7279", "BH": "\u5df4\u6797",
+    "OM": "\u963f\u66fc", "JO": "\u7ea6\u65e6", "LB": "\u9ece\u5df4\u5ae9",
+    "IQ": "\u4f0a\u62c9\u514b", "IR": "\u4f0a\u6717", "EG": "\u57c3\u53ca",
+    "MA": "\u6469\u6d1b\u54e5", "DZ": "\u963f\u5c14\u53ca\u5229\u4e9a",
+    "TN": "\u7a81\u5c3c\u65af", "KE": "\u80af\u5c3c\u4e9a", "NG": "\u5c3c\u65e5\u5229\u4e9a",
+    "GH": "\u52a0\u7eb3", "ZA": "\u5357\u975e", "TZ": "\u5766\u6851\u5c3c\u4e9a",
+    "UG": "\u4e4c\u5e72\u8fbe", "MU": "\u6bdb\u91cc\u6c42\u65af", "SC": "\u585e\u820c\u5c14",
+    "MG": "\u9a6c\u8fbe\u52a0\u65af\u52a0", "MZ": "\u83ab\u6851\u6bd4\u514b",
+    "CA": "\u52a0\u62ff\u5927", "MX": "\u58a8\u897f\u54e5", "US2": "",
+    "BR": "\u5df4\u897f", "AR": "\u963f\u6839\u5ef7", "CL": "\u667a\u5229",
+    "CO": "\u54e5\u4f26\u6bd4\u4e9a", "PE": "\u79d8\u9c81", "VE": "\u59d4\u5185\u745e\u62c9",
+    "AU": "\u6fb3\u5927\u5229\u4e9a", "NZ": "\u65b0\u897f\u5170",
+    "FJ": "\u6590\u6d4e", "PG": "\u5df4\u5e03\u4e9a\u65b0\u51e0\u5185\u4e9a",
+}
+COUNTRIES_ZH.pop("US2", None)
+
+# Cince kisaltmalar / takma adlar: abonelik adlarinda sikca
+# "阿拉伯" (Arap -> Suudi Arabistan), "南韩" (Guney Kore) gibi
+# kisa bicimler gorulur. Anahtar: Cince ad, deger: ISO kodu.
+COUNTRIES_ZH_ALIASES: Dict[str, str] = {
+    "阿拉伯": "SA", "南韩": "KR", "北韩": "KP",
+    "英格兰": "GB", "苏格兰": "GB", "威尔士": "GB",
+    "北爱尔兰": "GB", "大不列颠": "GB",
+    "越南": "VN", "老挞": "LA", "漢城": "KR",
+    "塞舌尔": "SC", "留尼汪": "RE", "法属圭亚那": "GF",
+    "波多黎各": "PR", "英属维京群岛": "VG",
+    "美属萨摩亚": "AS", "关岛": "GU", "新喀里多尼亚": "NC",
+}
+
 COUNTRY_WORD_INDEX: Dict[str, str] = {}
 for _code, _name in COUNTRIES.items():
     COUNTRY_WORD_INDEX.setdefault(_name.upper(), _code)
 for _code, _name in COUNTRIES_EN.items():
     COUNTRY_WORD_INDEX.setdefault(_name.upper(), _code)
+for _code, _name in COUNTRIES_ZH.items():
+    COUNTRY_WORD_INDEX.setdefault(_name, _code)
 
 
 def normalize_country(code: str) -> Tuple[str, str, bool]:

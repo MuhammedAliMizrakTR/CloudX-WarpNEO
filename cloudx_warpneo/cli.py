@@ -37,7 +37,9 @@ from .subs import (
     parse_subscription,
     resolve_subscription,
     select as select_sub,
-)
+    SUB_SOURCES,
+    source_names,
+    locate_missing,)
 from .wireguard import new_private_key, valid_private_key
 
 # --------------------------------------------------------------------------
@@ -275,8 +277,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--check-timeout", type=float, default=5.0)
     q.add_argument("--all", action="store_true",
                    help="UDP tasimayanlari da goster")
+    q.add_argument("--locate", action="store_true",
+                   help="ulkesi yazilmayan proxy'lerin IP'sinden ulke belirle")
+    q.add_argument("--locate-limit", type=int, default=40)
     q = sub_sub.add_parser("use", help="varsayilan abonelik sec")
     q.add_argument("name")
+    q = sub_sub.add_parser("sources", help="bilinen ucretsiz kaynaklari goster")
+    q.add_argument("source", nargs="?", default="",
+                   help="verilirse o kaynagi dogrudan ekler")
 
     # serve -----------------------------------------------------------------
     p = sub.add_parser("serve", help="yerel web arayuzu")
@@ -1091,6 +1099,35 @@ def cmd_sub(args) -> int:
         print(ok("varsayilan abonelik: %s" % args.name))
         return 0
 
+    if action == "sources":
+        # dogrudan ekleme mi?
+        if args.source:
+            name = args.source.strip().lower()
+            meta = SUB_SOURCES.get(name)
+            if not meta:
+                _perr(err("bilinmeyen kaynak: %s" % name))
+                _perr(dim("  'cloudx sub sources' ile listeyi gorun"))
+                return 2
+            try:
+                entry = store.add(meta["url"], name=name)
+            except ValueError as exc:
+                _perr(err(str(exc)))
+                return 2
+            print(ok("abonelik eklendi: %s" % entry["name"]))
+            print(dim("  url: %s" % entry["url"]))
+            print(info("Siradaki adim: cloudx sub fetch --locate"))
+            return 0
+        print_header("Bilinen ucretsiz abonelik kaynaklari")
+        for name in source_names():
+            meta = SUB_SOURCES[name]
+            print("  %-14s %s" % (name, meta["note"]))
+            print("  %-14s %s" % ("", meta["url"]))
+        print()
+        print(dim("  Eklemek icin : cloudx sub sources <ad>"))
+        print(dim("  Veya         : cloudx sub add <url>"))
+        print(dim("  Telegram sn:// kisayollari da calisir: cloudx sub add 'sn://...'"))
+        return 0
+
     if action == "fetch":
         ref = args.ref or (store.active or {}).get("name", "")
         if not ref:
@@ -1104,6 +1141,16 @@ def cmd_sub(args) -> int:
         if not proxies:
             _perr(warn("abonelikte proxy bulunamadi"))
             return 3
+
+        if getattr(args, "locate", False):
+            missing = sum(1 for e in proxies if not e.country)
+            if missing:
+                print(info("IP coografyasindan ulke belirleniyor "
+                           "(%d proxy, ip-api.com)..." % missing))
+                locate_missing(proxies, limit=args.locate_limit)
+                found = sum(1 for e in proxies if e.geo_guessed)
+                print(info("%d proxy'nin ulkesi IP'den bulundu" % found))
+                print()
 
         wanted, wanted_name, known = normalize_country(args.country)
         print_header("Abonelik '%s': %d proxy" % (name, len(proxies)))

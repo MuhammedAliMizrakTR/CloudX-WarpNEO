@@ -15,6 +15,10 @@
 - [x] CLI: `sub add/list/fetch/use/remove` + `config/connect --sub` (19 komut)
 - [x] Web arayüzünde abonelik bölümü (ekle / çek / kaldır)
 - [x] `docs/USAGE.md` kullanım kılavuzu
+- [x] Küratörlü abonelik kaynak listesi (`SUB_SOURCES`, `cloudx sub sources`)
+- [x] Telegram `sn://subscription?<zlib>` kısayolu çözme
+- [x] Çince ülke adları + kısaltmalar (`美国`, `爱沙尼亚`, `阿拉伯`)
+- [x] IP coğrafyası ile ülke atama (`--locate`, ip-api.com, anahtarsız)
 - [x] Ücretsiz abonelik (sub) proxy çözümleme + zincir (`subs.py`):
       vmess / vless / trojan / ss / ssr / socks5 / http / hysteria2 / tuic;
       base64 liste, düz URI listesi ve Clash YAML girişi; bayrak/kod/ad ile

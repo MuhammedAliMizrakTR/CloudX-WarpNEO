@@ -43,11 +43,13 @@ import socket
 import ssl
 import time
 import urllib.parse
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .geo import COUNTRIES, COUNTRY_WORD_INDEX, normalize_country
+from .geo import (COUNTRIES, COUNTRIES_ZH, COUNTRIES_ZH_ALIASES,
+                  COUNTRY_WORD_INDEX, normalize_country)
 
 SUPPORTED_SCHEMES = (
     "socks5", "socks5h", "socks", "http", "https", "ss", "ssr", "trojan",
@@ -84,6 +86,7 @@ class SubProxy:
     params: Dict[str, str] = field(default_factory=dict)
     country: str = ""
     source: str = ""
+    geo_guessed: bool = False   # ulke IP coografyasindan mi geldi
     alive: Optional[bool] = None
     rtt_ms: float = 0.0
     error: str = ""
@@ -191,6 +194,38 @@ def _maybe_base64(text: str) -> Optional[bytes]:
     if "://" not in as_text and "proxies" not in as_text:
         return None
     return decoded
+
+
+def decode_sn_link(link: str) -> str:
+    """`sn://subscription?<base64+zlib>` baglantisini asil URL'ye coz.
+
+    Telegram'da paylasilan "Subscription Network" kisayollari bu bicimde:
+    govde, zlib ile sikistirilmis bir kayit icerir ve icinde hedef abonelik
+    URL'si durur. Ornek:
+        sn://subscription?eNpFwTEOgCAMAMD2QdLo6GZcfIE7EAQSAYUSdPRz...
+        -> https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt
+    """
+    text = (link or "").strip()
+    if not text.lower().startswith("sn://"):
+        raise ValueError("sn:// baglantisi degil")
+    parsed = urllib.parse.urlsplit(text)
+    payload = parsed.query or parsed.path
+    if not payload:
+        raise ValueError("sn:// baglantisinda yuk (query) yok")
+    try:
+        raw = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+    except Exception as exc:
+        raise ValueError("sn:// yuku cozulemedi: %s" % exc)
+    data = raw
+    try:
+        data = zlib.decompress(raw)
+    except zlib.error:
+        pass  # bazilari sıkıştırılmamış olabilir
+    text_out = data.decode("utf-8", "replace")
+    match = re.search(r"https?://[^\s\x00-\x1f\x7f]+", text_out)
+    if not match:
+        raise ValueError("sn:// yukunun icinde URL bulunamadi")
+    return match.group(0).rstrip("\x00")
 
 
 def parse_uri(line: str, source: str = "") -> Optional[SubProxy]:
@@ -376,9 +411,25 @@ def guess_country(name: str, host: str = "") -> str:
             if code in COUNTRIES:
                 return code
 
-    # 'Germany 01', 'Netherlands-3' gibi tam adlar
+    # 'Germany 01', 'Netherlands-3' gibi tam adlar (Turkce/Ingilizce).
+    # Uzunluk filtresi kisa yanlis pozitifleri (AS, IS, OR...) onler.
     for word, code in COUNTRY_WORD_INDEX.items():
         if len(word) > 4 and word in upper:
+            return code
+
+    # Cince ulke adlari ('美国', '爱沙尼亚'): GitHub'daki ucretsiz v2ray
+    # listelerinin cogu Cince paylasimcilardan geliyor. Cince'de buyuk/kucuk
+    # harf yok ve kelime uzunlugu 2-4 karakter oldugu icin uzunluk filtresi
+    # uygulanmaz; en uzun ad once denenir ki kisa ad, kendisini iceren daha
+    # uzun bir adin icini bozmasin.
+    zh_names: Dict[str, str] = {}
+    for _code, _name in COUNTRIES_ZH.items():
+        zh_names[_name] = _code
+    for _name, _code in COUNTRIES_ZH_ALIASES.items():
+        zh_names.setdefault(_name, _code)
+    for word, code in sorted(zh_names.items(),
+                             key=lambda kv: len(kv[0]), reverse=True):
+        if len(word) >= 2 and word in text:
             return code
     return ""
 
@@ -770,6 +821,98 @@ def xray_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
 
 
 # --------------------------------------------------------------------------
+# Bilinen ücretsiz abonelik kaynakları (elle küratörlü)
+# --------------------------------------------------------------------------
+# Bu liste elle seçildi: her biri gerçekten güncel, geniş ve farklı şema
+# içeriyor. `cloudx sub sources` ile gösterilir, `cloudx sub add <ad>` ile
+# eklenebilir. Kaynaklar topluluk paylaşımıdır — kalıcılık garanti edilmez.
+SUB_SOURCES: Dict[str, Dict[str, str]] = {
+    "alirewa": {
+        "url": "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt",
+        "note": "trojan + vless, 15 dk'da bir güncellenir",
+    },
+    "dabao": {
+        "url": "https://raw.githubusercontent.com/DaBao-Lee/V2RayN-NodeShare/main/base64",
+        "note": "vless/ss/socks/trojan/hysteria2, Çince ad + ülke",
+    },
+    "miladtahanian": {
+        "url": "https://raw.githubusercontent.com/miladtahanian/Config-Collector/main/mixed_iran.txt",
+        "note": "vless/vmess/ss/trojan, 315+ proxy (en büyük liste)",
+    },
+    "pawdroid": {
+        "url": "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+        "note": "ss/vless/hysteria2, 6 saatte bir güncellenir",
+    },
+    "barry-far": {
+        "url": "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt",
+        "note": "ss ağırlıklı, 202+ proxy, bayrak emojili adlar",
+    },
+    "matin": {
+        "url": "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/sub1.txt",
+        "note": "15 dk'da bir güncellenir, küçük liste",
+    },
+    "0xradikal": {
+        "url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt",
+        "note": "vless/vmess/ss, 15 dk'da bir",
+    },
+    "kort0881": {
+        "url": "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/extra_converted_for_mirror.txt",
+        "note": "Rusya/RU odaklı vless/ss",
+    },
+}
+
+
+def source_names() -> List[str]:
+    """Küratörlü kaynak adları."""
+    return sorted(SUB_SOURCES)
+
+
+# --------------------------------------------------------------------------
+# IP'den ülke belirleme (ülkesi yazılmamış proxy'ler için)
+# --------------------------------------------------------------------------
+
+def resolve_ip(host: str, timeout: float = 5.0) -> str:
+    """Host adını bir IPv4 adresine çöz (CDN arkasındaysa ilk adres)."""
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET,
+                                   proto=socket.IPPROTO_TCP)
+        return infos[0][4][0]
+    except Exception:
+        return ""
+
+
+def locate_entry(entry: SubProxy, timeout: float = 5.0) -> str:
+    """Proxy'nin IP'sinin ülkesini öğren (ip-api.com, anahtarsız/ücretsiz)."""
+    ip = resolve_ip(entry.host, timeout=timeout)
+    if not ip:
+        return ""
+    return geo_ip(ip, timeout=timeout)
+
+
+def locate_missing(entries: Sequence[SubProxy], limit: int = 40,
+                   timeout: float = 5.0,
+                   concurrency: int = 8) -> List[SubProxy]:
+    """Ülkesi boş olan proxy'lere IP coğrafyasından ülke ata.
+
+    Ücretsiz aboneliklerin çoğunda proxy adında ülke bilgisi yoktur
+    ('filembad-431', '@Alirewa-S1-1'). Bu proxy'lerde ülke seçimi ancak
+    sunucu IP'sinden yapılabilir. Güncellenmiş listeyi döndürür; kaç ülkenin
+    IP'den bulunduğunu `sum(1 for e in entries if e.geo_guessed)` ile ölç.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    targets = [e for e in entries if not e.country][:max(0, limit)]
+    if not targets:
+        return list(entries)
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+        codes = list(pool.map(lambda e: locate_entry(e, timeout), targets))
+    for entry, code in zip(targets, codes):
+        if code and code in COUNTRIES:
+            entry.country = code
+            entry.geo_guessed = True
+    return list(entries)
+
+
+# --------------------------------------------------------------------------
 # Abonelik deposu
 # --------------------------------------------------------------------------
 
@@ -811,13 +954,20 @@ class SubStore:
 
     def add(self, url: str, name: str = "") -> dict:
         url = url.strip()
+        original = url
+        if url.lower().startswith("sn://"):
+            # Telegram kisayolu: asil URL'ye coz, ikisini de sakla
+            url = decode_sn_link(url)
         if not url.startswith(("http://", "https://")):
-            raise ValueError("gecerli bir abonelik linki gerekli")
+            raise ValueError("gecerli bir abonelik linki gerekli "
+                             "(http://, https:// veya sn://)")
         for existing in self.all():
-            if existing.get("url") == url:
+            if existing.get("url") == url or existing.get("original") == original:
                 return existing
         entry = {"name": name or _name_from_url(url), "url": url,
                  "added": time.time(), "last_fetch": 0.0, "count": 0}
+        if original != url:
+            entry["original"] = original
         self.data["subscriptions"].append(entry)
         if not self.data.get("active"):
             self.data["active"] = entry["name"]
@@ -877,7 +1027,7 @@ def resolve_subscription(ref: str, timeout: float = 20.0) -> Tuple[str, List[Sub
     """İsim veya URL verilen aboneliği çöz ve proxy'leri döndür."""
     store = SubStore()
     entry = store.get(ref)
-    if entry is None and ref.startswith(("http://", "https://")):
+    if entry is None and ref.startswith(("http://", "https://", "sn://")):
         entry = store.add(ref)
     if entry is None:
         raise KeyError("abonelik bulunamadi: %s (once 'cloudx sub add <url>')"
