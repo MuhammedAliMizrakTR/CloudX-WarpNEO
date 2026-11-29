@@ -13,6 +13,7 @@ from cloudx_warpneo.subs import (
     SUB_SOURCES,
     SubStore,
     _clean_display,
+    _name_from_url,
     decode_sn_link,
     guess_country,
     locate_missing,
@@ -342,9 +343,9 @@ class TestSubStore(unittest.TestCase):
 
     def test_add_and_list(self):
         entry = self.store.add("https://example.com/sub")
-        self.assertEqual(entry["name"], "example")
+        self.assertEqual(entry["name"], "sub")
         self.assertEqual(len(self.store.all()), 1)
-        self.assertEqual(self.store.active["name"], "example")
+        self.assertEqual(self.store.active["name"], "sub")
 
     def test_add_duplicate_url(self):
         first = self.store.add("https://example.com/sub")
@@ -610,6 +611,48 @@ class TestRealWorldSubscriptionShapes(unittest.TestCase):
         entries = parse_subscription(body)
         self.assertEqual(len(entries), 5)
         self.assertTrue(all(e.country == "" for e in entries))
+
+
+class TestNameFromUrl(unittest.TestCase):
+    """Abonelik adlari okunabilir ve tekrarsiz olmali."""
+
+    def test_raw_github_uses_owner_repo(self):
+        self.assertEqual(
+            _name_from_url("https://raw.githubusercontent.com/Alirewa/"
+                           "V2ray-Configs/main/sub1.txt"),
+            "Alirewa-V2ray-Configs")
+        self.assertEqual(
+            _name_from_url("https://raw.githubusercontent.com/DaBao-Lee/"
+                           "V2RayN-NodeShare/main/base64"),
+            "DaBao-Lee-V2RayN-NodeShare")
+
+    def test_extension_stripped(self):
+        self.assertEqual(_name_from_url("https://ornek.com/free.txt"), "free")
+        self.assertEqual(_name_from_url("https://ornek.com/dir/sub.yaml"),
+                         "sub")
+
+    def test_fallback(self):
+        self.assertTrue(_name_from_url("https://ornek.com/"))
+        self.assertTrue(_name_from_url(""))
+
+    def test_duplicate_names_get_suffix(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        from pathlib import Path
+        store = SubStore(path=Path(tmp.name) / "subscriptions.json")
+        url = ("https://raw.githubusercontent.com/Alirewa/V2ray-Configs/"
+               "main/sub1.txt")
+        first = store.add(url)
+        second = store.add(url, name="baska")
+        self.assertEqual(first["name"], "Alirewa-V2ray-Configs")
+        # ayni URL tekrar eklenince mevcut kayit döner
+        self.assertEqual(second["name"], "Alirewa-V2ray-Configs")
+        self.assertEqual(len(store.all()), 1)
+        # farkli URL ama ayni türetilen ad -> sayı eki
+        other = store.add("https://raw.githubusercontent.com/"
+                          "Alirewa/V2ray-Configs/main/sub2.txt")
+        self.assertEqual(other["name"], "Alirewa-V2ray-Configs-2")
+        self.assertEqual(len(store.all()), 2)
 
 
 if __name__ == "__main__":

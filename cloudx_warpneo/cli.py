@@ -574,7 +574,8 @@ def cmd_config(args) -> int:
     with _messages_to_stderr():
         try:
             options = _options(args, with_sub=True)
-        except (KeyError, ValueError) as exc:
+        except (KeyError, ValueError, OSError) as exc:
+            # OSError: ag/TLS hatalari (ssl.SSLError bir OSError alt sinifidir)
             _perr(err(str(exc).strip('"\'')))
             return 1
     try:
@@ -625,7 +626,8 @@ def cmd_connect(args) -> int:
     with _messages_to_stderr():
         try:
             options = _options(args, with_sub=True)
-        except (KeyError, ValueError) as exc:
+        except (KeyError, ValueError, OSError) as exc:
+            # OSError: ag/TLS hatalari (ssl.SSLError bir OSError alt sinifidir)
             _perr(err(str(exc).strip('"\'')))
             return 1
     runner = args.runner

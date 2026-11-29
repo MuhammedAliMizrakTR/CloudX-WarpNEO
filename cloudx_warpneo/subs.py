@@ -964,7 +964,14 @@ class SubStore:
         for existing in self.all():
             if existing.get("url") == url or existing.get("original") == original:
                 return existing
-        entry = {"name": name or _name_from_url(url), "url": url,
+        label = name or _name_from_url(url)
+        existing = {e.get("name") for e in self.all()}
+        if label in existing:
+            base, n = label, 2
+            while "%s-%d" % (base, n) in existing:
+                n += 1
+            label = "%s-%d" % (base, n)
+        entry = {"name": label, "url": url,
                  "added": time.time(), "last_fetch": 0.0, "count": 0}
         if original != url:
             entry["original"] = original
@@ -1014,9 +1021,22 @@ class SubStore:
 
 
 def _name_from_url(url: str) -> str:
+    """Abonelik URL'sinden okunur bir ad turet.
+
+    raw.githubusercontent.com/<sahip>/<depo>/<dal>/<dosya> biciminde en
+    anlamli kisim 'sahip/depo' ikilisidir; onceki surum host adini
+    ('raw') kullandigi icin her kaynak 'raw' adini aliyordu.
+    """
     parsed = urllib.parse.urlsplit(url)
-    label = (parsed.netloc or "sub").split(".")[0]
-    return re.sub(r"[^A-Za-z0-9_-]", "", label) or "sub"
+    parts = [p for p in (parsed.path or "").split("/") if p]
+    if parsed.netloc.endswith("raw.githubusercontent.com") and len(parts) >= 2:
+        label = "-".join(parts[:2])
+    elif parts:
+        label = parts[-1]      # normal aboneliklerde dosya adı en anlamlı
+    else:
+        label = parsed.netloc or "sub"
+    label = re.sub(r"\.(txt|yaml|yml|json|b64|base64|sub)$", "", label)
+    return re.sub(r"[^A-Za-z0-9_-]", "-", label).strip("-") or "sub"
 
 
 # --------------------------------------------------------------------------
