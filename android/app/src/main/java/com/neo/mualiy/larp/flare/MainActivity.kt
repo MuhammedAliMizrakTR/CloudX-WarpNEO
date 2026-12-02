@@ -381,7 +381,7 @@ private fun ProxiesScreen(
                 }
             }
         } else {
-            Text("${filtered.size} proxy · ${ui.proxies.count { it.alive == true }} yanıt veriyor",
+            Text("${filtered.size} proxy · ${ui.proxies.count { it.alive == true }} TCP erişimi var",
                 style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -397,9 +397,11 @@ private fun ProxiesScreen(
                     }
                 }
                 items(filtered, key = { it.scheme + it.host + it.port + it.uuid + it.password }) { proxy ->
-                    ProxyCard(proxy, selected = ui.selectedProxy?.raw == proxy.raw && proxy.raw.isNotBlank()
-                        || ui.selectedProxy?.host == proxy.host && ui.selectedProxy?.port == proxy.port,
-                        onClick = { onSelect(proxy) })
+                    ProxyCard(proxy, selected = ui.selectedProxy?.let { selected ->
+                        selected.scheme == proxy.scheme && selected.host == proxy.host &&
+                            selected.port == proxy.port && selected.uuid == proxy.uuid &&
+                            selected.password == proxy.password
+                    } == true, onClick = { onSelect(proxy) })
                 }
             }
         }

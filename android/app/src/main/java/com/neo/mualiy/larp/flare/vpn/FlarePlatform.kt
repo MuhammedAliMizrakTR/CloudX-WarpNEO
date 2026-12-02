@@ -83,6 +83,10 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
                 InetSocketAddress(destinationAddress, destinationPort),
             )
             if (uid != android.os.Process.INVALID_UID) owner.userId = uid
+            else error("android: connection owner not found")
+        } else {
+            Libbox.findConnectionOwner(ipProtocol, sourceAddress, sourcePort,
+                destinationAddress, destinationPort)
         }
         owner.userName = context.packageManager.getPackagesForUid(owner.userId)?.firstOrNull() ?: ""
         owner.setAndroidPackageNames(strings(context.packageManager

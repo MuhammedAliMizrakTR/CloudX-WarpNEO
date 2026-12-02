@@ -88,6 +88,8 @@ object SingBoxConfig {
             "http", "https" -> {
                 if (e.uuid.isNotBlank()) out.put("username", e.uuid)
                 if (e.password.isNotBlank()) out.put("password", e.password)
+                out.put("tls", JSONObject().put("enabled", scheme == "https")
+                    .put("server_name", sni))
             }
         }
         if (scheme in setOf("vless", "vmess", "trojan", "hysteria2", "hy2", "hysteria", "tuic")) {

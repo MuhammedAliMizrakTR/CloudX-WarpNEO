@@ -57,11 +57,9 @@ data class ProxyEntry(
 ) {
     val udpCapable: Boolean
         get() = when (scheme.lowercase()) {
-            "socks5", "socks5h", "socks", "ss", "trojan", "hysteria2", "hy2",
+            "socks5", "socks5h", "socks", "ss", "hysteria2", "hy2",
             "hysteria", "tuic" -> true
-            "vless" -> (params["flow"] ?: "").let {
-                it.contains("vision", true) || it.contains("xudp", true)
-            }
+            "vless" -> (params["flow"] ?: "").contains("xudp", true)
             else -> false
         }
 

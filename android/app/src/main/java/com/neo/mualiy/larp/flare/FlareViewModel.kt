@@ -128,13 +128,17 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.busy) return
         viewModelScope.launch {
             _ui.update { it.copy(busy = true) }
-            try {
+            val added = try {
                 val sub = withContext(Dispatchers.IO) { SubscriptionStore.add(url, name) }
                 reload(); _ui.update { it.copy(message = "${sub.name} aboneliği eklendi") }
-                refreshSubscriptions()
+                true
             } catch (e: Exception) {
-                _ui.update { it.copy(message = "Abonelik eklenemedi: ${e.message}" , busy = false) }
+                _ui.update { it.copy(message = "Abonelik eklenemedi: ${e.message}") }
+                false
+            } finally {
+                _ui.update { it.copy(busy = false) }
             }
+            if (added) refreshSubscriptions()
         }
     }
 
@@ -189,6 +193,11 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectProxy(proxy: ProxyEntry?) {
+        if (VpnRuntime.status.value.state == VpnState.CONNECTED ||
+            VpnRuntime.status.value.state == VpnState.CONNECTING) {
+            _ui.update { it.copy(message = "Çıkışı değiştirmek için önce VPN'yi durdur") }
+            return
+        }
         if (proxy != null && !proxy.udpCapable) {
             _ui.update { it.copy(message = "${proxy.scheme.uppercase()} çıkışı WARP'ın UDP trafiğini taşıyamaz; UDP-capable bir proxy seç") }
             return

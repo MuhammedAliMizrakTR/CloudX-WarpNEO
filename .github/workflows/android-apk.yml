@@ -50,8 +50,14 @@ jobs:
 
       - name: Install Android platform, build tools and NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.0.13004108"
+          if ! output=$(sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.0.13004108" 2>&1); then
+            msg="${output//'%'/'%25'}"
+            msg="${msg//$'\r'/'%0D'}"
+            msg="${msg//$'\n'/'%0A'}"
+            echo "::error::$msg"
+            exit 1
+          fi
+          printf '%s\n' "$output"
 
       - name: Build sing-box libbox AAR from source
         run: |

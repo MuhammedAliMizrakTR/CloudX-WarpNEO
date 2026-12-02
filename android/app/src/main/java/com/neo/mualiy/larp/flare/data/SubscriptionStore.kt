@@ -86,6 +86,8 @@ object SubscriptionStore {
         runCatching {
             val tmp = File(file.parentFile, "subscriptions.tmp")
             tmp.writeText(data.toString(2))
+            tmp.setReadable(false, false); tmp.setWritable(false, false)
+            tmp.setReadable(true, true); tmp.setWritable(true, true)
             if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
         }
     }
