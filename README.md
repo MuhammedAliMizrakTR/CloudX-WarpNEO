@@ -7,8 +7,10 @@ yöntemleriyle kullanmak için yazılmış, **sıfır bağımlılıklı** (yaln�
 Python 3.9+ standart kütüphanesi) bir araç takımı. Komut satırı arayüzü ve
 tek dosyalık yerel web arayüzü içerir.
 
-> **Durum:** fonksiyonel / erken sürüm (0.1.0). 100 birim testi geçiyor.
+> **Durum:** fonksiyonel / erken sürüm (0.1.0). 176 birim testi geçiyor.
 > Lisans: GPL-2.0 (depodaki `LICENSE` ile aynı).
+
+**Android:** No-root, Material 3 Expressive arayüzlü WARP + ücretsiz proxy zinciri uygulaması için [`android/README.md`](android/README.md) dosyasına bakın. Android 7+ (API 24), Android 17/API 37 hedefi.
 
 ---
 
@@ -300,9 +302,10 @@ Ayrıntılar: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 python3 -m unittest discover -s tests -v
 ```
 
-100 test: kripto vektörleri (RFC 7748 / RFC 8439), WireGuard MAC1 doğrulama,
+176 test: kripto vektörleri (RFC 7748 / RFC 8439), WireGuard MAC1 doğrulama,
 el sıkışma mesaj yapısı, API ayrıştırma & hata ipuçları, profil deposu,
-tüm dışa aktarıcılar, ülke/colo doğrulama, vekil ayrıştırma.
+tüm dışa aktarıcılar, ülke/colo doğrulama, `sn://`, Çince ülke adları,
+IP coğrafyası ve ücretsiz abonelik zinciri.
 
 ---
 
