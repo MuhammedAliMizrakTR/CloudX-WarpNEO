@@ -49,13 +49,13 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         if (options.autoRoute) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 while (options.inet4RouteAddress.hasNext())
-                    b.addRoute(options.inet4RouteAddress.next().toPrefix())
+                    b.addRoute(options.inet4RouteAddress.next().toIpPrefix())
                 while (options.inet6RouteAddress.hasNext())
-                    b.addRoute(options.inet6RouteAddress.next().toPrefix())
+                    b.addRoute(options.inet6RouteAddress.next().toIpPrefix())
                 while (options.inet4RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet4RouteExcludeAddress.next().toPrefix())
+                    b.excludeRoute(options.inet4RouteExcludeAddress.next().toIpPrefix())
                 while (options.inet6RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet6RouteExcludeAddress.next().toPrefix())
+                    b.excludeRoute(options.inet6RouteExcludeAddress.next().toIpPrefix())
             } else {
                 while (options.inet4RouteRange.hasNext()) {
                     val p = options.inet4RouteRange.next()
@@ -126,8 +126,6 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
                     "$address/${it.networkPrefixLength}"
                 })
                 dnsServer = strings(lp.dnsServers.mapNotNull { it.hostAddress })
-                dnsSearchDomain = strings(lp.domains?.split(Regex("[,\\s]+"))
-                    ?.filter { it.isNotEmpty() }.orEmpty())
                 gateway = strings(lp.routes.filter { it.destination.prefixLength == 0 }
                     .mapNotNull { it.gateway?.hostAddress })
             }

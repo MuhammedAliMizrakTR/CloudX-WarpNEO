@@ -11,7 +11,6 @@ import com.neo.mualiy.larp.flare.data.SubscriptionStore
 import com.neo.mualiy.larp.flare.data.VpnState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -42,9 +41,7 @@ object VpnController {
 
     fun refreshElapsed() {
         if (status.value.state == VpnState.CONNECTED && startedAt > 0) {
-            VpnRuntime.status.update {
-                it.copy(elapsedSeconds = (System.currentTimeMillis() - startedAt) / 1000)
-            }
+            VpnRuntime.updateElapsed((System.currentTimeMillis() - startedAt) / 1000)
         }
     }
 

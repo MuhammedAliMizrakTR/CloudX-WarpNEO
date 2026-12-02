@@ -18,4 +18,8 @@ object VpnRuntime {
             )
         }
     }
+
+    fun updateElapsed(elapsedSeconds: Long) {
+        _status.update { it.copy(elapsedSeconds = elapsedSeconds) }
+    }
 }

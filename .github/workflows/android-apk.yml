@@ -108,9 +108,16 @@ jobs:
         working-directory: android
         run: |
           if ! ./gradlew --no-daemon --stacktrace assembleRelease > /tmp/gradle-build.log 2>&1; then
-            output=$(grep -n -A 18 -B 4 -E 'What went wrong|Caused by:|^e:|error:|Failed to apply|requires|BUILD FAILED' /tmp/gradle-build.log | tail -180)
-            msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            echo "::error::$msg"
+            # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
+            grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
+              msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+              echo "::error::$msg"
+            done
+            output=$(grep -n -A 18 -B 4 -E 'What went wrong|Caused by:|error:|Failed to apply|requires|BUILD FAILED' /tmp/gradle-build.log | grep -v -E '^[0-9]+[-:]e:' | tail -100)
+            if [ -n "$output" ]; then
+              msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+              echo "::error::$msg"
+            fi
             exit 1
           fi
           tail -30 /tmp/gradle-build.log

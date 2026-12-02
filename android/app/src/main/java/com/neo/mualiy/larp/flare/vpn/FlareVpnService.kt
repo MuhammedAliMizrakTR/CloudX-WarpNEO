@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.neo.mualiy.larp.flare.MainActivity
 import com.neo.mualiy.larp.flare.R
+import com.neo.mualiy.larp.flare.data.VpnState
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
