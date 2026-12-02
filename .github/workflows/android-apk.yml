@@ -41,6 +41,22 @@ jobs:
           go-version: "1.26.11"
           cache: false
 
+      - name: Cache Go build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-1.26.11-singbox-${{ env.SING_BOX_VERSION }}-${{ runner.os }}
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-9.3.1-agp-9.1.1-${{ runner.os }}
+
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v3
         with:
@@ -92,7 +108,7 @@ jobs:
         working-directory: android
         run: |
           if ! ./gradlew --no-daemon --stacktrace assembleRelease > /tmp/gradle-build.log 2>&1; then
-            output=$(tail -100 /tmp/gradle-build.log)
+            output=$(grep -n -A 18 -B 4 -E 'What went wrong|Caused by:|^e:|error:|Failed to apply|requires|BUILD FAILED' /tmp/gradle-build.log | tail -180)
             msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
             echo "::error::$msg"
             exit 1
