@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,6 +91,7 @@ import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.ui.FlareTheme
 import kotlinx.coroutines.delay
 import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -479,7 +481,7 @@ private fun SubscriptionsScreen(
                     modifier = Modifier.fillMaxWidth(), label = { Text("https:// veya sn:// bağlantısı") },
                     singleLine = true, keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done))
-                Button(onClick = { onAdd(customUrl.trim()); customUrl = "" },
+                Button(onClick = { onAdd(customUrl.trim(), ""); customUrl = "" },
                     enabled = customUrl.isNotBlank() && !ui.busy,
                     modifier = Modifier.fillMaxWidth()) { Text("Abonelik ekle ve indir") }
             }

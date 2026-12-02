@@ -102,8 +102,10 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteProfile(id: String) {
-        withContext(Dispatchers.IO) { ProfileStore.remove(id) }
-        reload()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { ProfileStore.remove(id) }
+            reload()
+        }
     }
 
     fun exportWg(profile: WarpProfile): String = buildString {
@@ -143,8 +145,10 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeSubscription(name: String) {
-        withContext(Dispatchers.IO) { SubscriptionStore.remove(name) }
-        reload()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { SubscriptionStore.remove(name) }
+            reload()
+        }
     }
 
     fun refreshSubscriptions() {

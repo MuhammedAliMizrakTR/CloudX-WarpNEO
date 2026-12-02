@@ -2,6 +2,7 @@ package com.neo.mualiy.larp.flare.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -16,12 +17,14 @@ import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.RoutePrefix
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 
 class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
@@ -182,3 +185,6 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         override fun next(): String = it.next()
     }
 }
+
+private fun RoutePrefix.toIpPrefix(): IpPrefix =
+    IpPrefix(InetAddress.getByName(address()), prefix())
