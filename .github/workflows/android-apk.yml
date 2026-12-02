@@ -97,7 +97,7 @@ jobs:
               false
             fi
           } > /tmp/libbox-build.log 2>&1; then
-            output=$(tail -80 /tmp/libbox-build.log)
+            output=$(grep -n -A 16 -B 6 -E 'error|Error|FAILED|failed|fatal|killed|signal|undefined|cannot|not enough|no space' /tmp/libbox-build.log | tail -200)
             msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
             echo "::error::$msg"
             exit 1
