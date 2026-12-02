@@ -86,7 +86,7 @@ jobs:
             go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
             # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
             export GOMAXPROCS=2 GOFLAGS=-p=2
-            go run ./cmd/internal/build_libbox -target android/arm,android/arm64
+            go run ./cmd/internal/build_libbox -target android -platform android/arm,android/arm64
             mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
             # `go run ./cmd/internal/build_libbox` programın çalışma dizinini paket dizini yapar.
             cp cmd/internal/build_libbox/libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
