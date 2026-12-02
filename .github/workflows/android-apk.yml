@@ -73,7 +73,14 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
+        run: |
+          if ! ./gradlew --no-daemon --stacktrace assembleRelease > /tmp/gradle-build.log 2>&1; then
+            output=$(tail -100 /tmp/gradle-build.log)
+            msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+            echo "::error::$msg"
+            exit 1
+          fi
+          tail -30 /tmp/gradle-build.log
 
       - name: Verify alignment and upload APK
         run: |
