@@ -72,7 +72,26 @@ data class ProxyEntry(
             return "$display  [$scheme${if (country.isNotBlank()) " · $country" else ""}]"
         }
 
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("scheme", scheme); put("name", name); put("host", host); put("port", port)
+        put("uuid", uuid); put("password", password); put("method", method)
+        put("params", JSONObject(params)); put("country", country); put("raw", raw)
+    }
+
     companion object {
+        fun fromJson(o: JSONObject): ProxyEntry {
+            val p = o.optJSONObject("params") ?: JSONObject()
+            val params = mutableMapOf<String, String>()
+            p.keys().forEach { params[it] = p.optString(it) }
+            return ProxyEntry(
+                scheme = o.optString("scheme"), name = o.optString("name"),
+                host = o.optString("host"), port = o.optInt("port"),
+                uuid = o.optString("uuid"), password = o.optString("password"),
+                method = o.optString("method"), params = params,
+                country = o.optString("country"), raw = o.optString("raw"),
+            )
+        }
+
         private val FLAG_REGEX =
             "[\uD83C-\uDBFF\uDC00-\uDFFF\u2600-\u27BF]"
     }

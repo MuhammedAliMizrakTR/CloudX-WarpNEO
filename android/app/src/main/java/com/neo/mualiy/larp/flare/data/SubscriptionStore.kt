@@ -72,13 +72,13 @@ object SubscriptionStore {
 
     @Synchronized
     fun selectedProxy(): ProxyEntry? {
-        val raw = data.optString("selected_proxy")
-        return raw.takeIf { it.isNotBlank() }?.let { SubParser.parseUri(it) }
+        val json = data.optJSONObject("selected_proxy") ?: return null
+        return runCatching { ProxyEntry.fromJson(json) }.getOrNull()
     }
 
     @Synchronized
     fun selectProxy(entry: ProxyEntry?) {
-        if (entry == null) data.remove("selected_proxy") else data.put("selected_proxy", entry.raw)
+        if (entry == null) data.remove("selected_proxy") else data.put("selected_proxy", entry.toJson())
         persist()
     }
 

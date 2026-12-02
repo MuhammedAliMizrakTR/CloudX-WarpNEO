@@ -11,9 +11,21 @@ object SingBoxConfig {
         root.put("log", JSONObject().put("level", "info").put("timestamp", true))
         root.put("dns", JSONObject().apply {
             put("servers", JSONArray().apply {
-                put(JSONObject().put("type", "udp").put("server", "1.1.1.1").put("detour", "warp"))
-                put(JSONObject().put("type", "udp").put("server", "1.0.0.1").put("detour", "warp"))
+                // Yalnızca WARP/proxy uç noktalarını çözen fiziksel ağ DNS'i.
+                put(JSONObject().put("tag", "bootstrap").put("type", "udp")
+                    .put("server", "1.1.1.1").put("detour", "direct"))
+                // Kullanıcı trafiğinin DNS'i WARP içinden gider.
+                put(JSONObject().put("tag", "warp-dns").put("type", "udp")
+                    .put("server", "1.1.1.1").put("detour", "warp"))
             })
+            put("rules", JSONArray().apply {
+                put(JSONObject().put("domain", JSONArray().put(profile.endpointHost))
+                    .put("server", "bootstrap"))
+                proxy?.host?.takeIf { it.isNotBlank() }?.let {
+                    put(JSONObject().put("domain", JSONArray().put(it)).put("server", "bootstrap"))
+                }
+            })
+            put("final", "warp-dns")
         })
         root.put("inbounds", JSONArray().put(JSONObject().apply {
             put("type", "tun"); put("tag", "in"); put("interface_name", "flare0")

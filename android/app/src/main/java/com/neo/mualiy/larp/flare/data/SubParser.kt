@@ -238,6 +238,11 @@ object SubParser {
             val p = it.split('=', limit = 2)
             if (p.size == 2) unquote(p[0]) to unquote(p[1]) else null
         }.toMap()
+        // Eski Shadowsocks biçimi: ss://base64(method:password@host:port)#name
+        if (scheme == "ss" && '@' !in rest) {
+            val decoded = decodeBase64Fuzzy(rest)?.let { String(it, StandardCharsets.UTF_8) }
+            if (decoded != null && '@' in decoded) rest = decoded
+        }
         val at = rest.lastIndexOf('@')
         val userinfo = if (at >= 0) rest.substring(0, at) else ""
         val authority = if (at >= 0) rest.substring(at + 1) else rest
@@ -324,37 +329,74 @@ object SubParser {
         if (entries.isNotEmpty()) return entries.distinctBy {
             Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password })
         }
-        // Çok basit Clash YAML: - {name: ..., type: vless, server: ..., port: ...}
-        if (body.contains("proxies:")) {
-            val re = Regex("^\\s*-\\s*\\{(.*)\\}\\s*$", RegexOption.MULTILINE)
-            return re.findAll(body).mapNotNull { m ->
-                val fields = m.groupValues[1].split(',').mapNotNull {
-                    val p = it.split(':', limit = 2)
-                    if (p.size == 2) p[0].trim().trim('"', '\'') to
-                        p[1].trim().trim('"', '\'') else null
-                }.toMap()
-                val type = fields["type"]?.lowercase() ?: return@mapNotNull null
-                val host = fields["server"] ?: return@mapNotNull null
-                val port = fields["port"]?.toIntOrNull() ?: return@mapNotNull null
-                val n = fields["name"].orEmpty()
-                val e = ProxyEntry(
-                    scheme = when (type) { "shadowsocks" -> "ss"; else -> type },
-                    name = n, host = host, port = port,
-                    uuid = fields["uuid"].orEmpty(), password = fields["password"].orEmpty(),
-                    method = fields["cipher"] ?: fields["method"].orEmpty(),
-                    params = mapOf(
-                        "type" to (fields["network"] ?: "tcp"),
-                        "security" to if (fields["tls"] == "true") "tls" else "",
-                        "sni" to (fields["servername"] ?: fields["sni"].orEmpty()),
-                    ),
-                    country = guessCountry(n),
-                )
-                if (e.scheme in setOf("vless", "trojan", "ss", "vmess", "socks5",
-                        "hysteria2", "tuic", "ssr", "http", "https")) e else null
-            }.distinctBy { Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password }) }
-                .toList()
-        }
+        if (body.contains("proxies:")) return parseClash(body)
         return emptyList()
+    }
+
+    /** Satıiçi ve çok satırlı basit Clash YAML proxy listeleri. */
+    private fun parseClash(body: String): List<ProxyEntry> {
+        val blocks = mutableListOf<Map<String, String>>()
+        val inline = Regex("^\\s*-\\s*\\{(.*)\\}\\s*$", RegexOption.MULTILINE)
+        for (m in inline.findAll(body)) {
+            blocks += m.groupValues[1].split(',').mapNotNull {
+                val p = it.split(':', limit = 2)
+                if (p.size == 2) cleanYamlValue(p[0]) to cleanYamlValue(p[1]) else null
+            }.toMap()
+        }
+        if (blocks.isEmpty()) {
+            var current: MutableMap<String, String>? = null
+            var inProxies = false
+            for (line in body.lineSequence()) {
+                if (line.trim().isEmpty()) continue
+                if (!line.first().isWhitespace()) {
+                    if (inProxies) break
+                    inProxies = line.trim() == "proxies:"
+                    continue
+                }
+                if (!inProxies) continue
+                val text = line.trim()
+                if (text.startsWith("- ")) {
+                    current?.let { blocks += it }
+                    current = mutableMapOf()
+                    parseYamlField(text.removePrefix("- "))?.let { (k, v) -> current[k] = v }
+                } else {
+                    parseYamlField(text)?.let { (k, v) -> current?.put(k, v) }
+                }
+            }
+            current?.let { blocks += it }
+        }
+        return blocks.mapNotNull { fields ->
+            val type = fields["type"]?.lowercase() ?: return@mapNotNull null
+            val host = fields["server"] ?: return@mapNotNull null
+            val port = fields["port"]?.toIntOrNull() ?: return@mapNotNull null
+            val n = fields["name"].orEmpty()
+            val params = mutableMapOf(
+                "type" to (fields["network"] ?: "tcp"),
+                "security" to if (fields["tls"] == "true") "tls" else "",
+                "sni" to (fields["servername"] ?: fields["sni"].orEmpty()),
+            )
+            fields["flow"]?.let { params["flow"] = it }
+            fields["alpn"]?.let { params["alpn"] = it }
+            fields["congestion-controller"]?.let { params["congestion_control"] = it }
+            val e = ProxyEntry(
+                scheme = when (type) { "shadowsocks" -> "ss"; else -> type },
+                name = n, host = host, port = port,
+                uuid = fields["uuid"].orEmpty(),
+                password = fields["password"] ?: fields["auth-str"].orEmpty(),
+                method = fields["cipher"] ?: fields["method"].orEmpty(),
+                params = params, country = guessCountry(n),
+            )
+            if (e.scheme in setOf("vless", "trojan", "ss", "vmess", "socks5",
+                    "hysteria2", "hy2", "hysteria", "tuic", "http", "https")) e else null
+        }.distinctBy { Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password }) }
+    }
+
+    private fun cleanYamlValue(value: String): String =
+        value.trim().substringBefore(" #").trim().trim('"', '\'')
+
+    private fun parseYamlField(line: String): Pair<String, String>? {
+        val p = line.split(':', limit = 2)
+        return if (p.size == 2) cleanYamlValue(p[0]) to cleanYamlValue(p[1]) else null
     }
 
     // --- canlılık + IP coğrafyası ----------------------------------------

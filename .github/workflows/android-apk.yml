@@ -43,6 +43,10 @@ jobs:
 
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
 
       - name: Install Android platform, build tools and NDK
         run: |
