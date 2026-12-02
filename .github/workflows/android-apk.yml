@@ -88,11 +88,12 @@ jobs:
             export GOMAXPROCS=2 GOFLAGS=-p=2
             go run ./cmd/internal/build_libbox -target android/arm,android/arm64
             mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
-            cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
-            unzip -p libbox.aar classes.jar > /tmp/libbox-classes.jar
+            # `go run ./cmd/internal/build_libbox` programın çalışma dizinini paket dizini yapar.
+            cp cmd/internal/build_libbox/libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+            unzip -p cmd/internal/build_libbox/libbox.aar classes.jar > /tmp/libbox-classes.jar
             if [ ! -s /tmp/libbox-classes.jar ] || ! unzip -t /tmp/libbox-classes.jar >/dev/null 2>&1; then
               echo "libbox classes.jar is empty or invalid"
-              unzip -l libbox.aar
+              unzip -l cmd/internal/build_libbox/libbox.aar
               false
             fi
           } > /tmp/libbox-build.log 2>&1; then
