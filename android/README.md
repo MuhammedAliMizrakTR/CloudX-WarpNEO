@@ -39,7 +39,7 @@ WARP çıkış socket'leri `VpnService.protect(fd)` ile fiziksel ağa yönlendir
 
 ## Kaynaktan derleme
 
-Gereksinimler: JDK 17, Go 1.26+, Android SDK 37, Build Tools 37.0.0, NDK 28.0.13004108.
+Gereksinimler: JDK 17, Go 1.26+, Android SDK 37.1 (`platforms;android-37.1`), Build Tools 37.0.0, NDK 28.0.13004108. `targetSdk` 37 olarak kalır; 37.1 yalnızca derleme API'sidir.
 
 `.github/workflows/android-apk.yml` tüm adımları çalıştırır:
 
