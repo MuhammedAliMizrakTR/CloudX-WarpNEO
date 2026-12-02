@@ -60,15 +60,32 @@ jobs:
           printf '%s\n' "$output"
 
       - name: Build sing-box libbox AAR from source
+        timeout-minutes: 60
         run: |
-          git clone --depth 1 --branch "$SING_BOX_VERSION" \
-            https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
-          cd "$RUNNER_TEMP/sing-box"
-          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
-          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
-          go run ./cmd/internal/build_libbox -target android
-          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
-          cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          if ! {
+            git clone --depth 1 --branch "$SING_BOX_VERSION" \
+              https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
+            cd "$RUNNER_TEMP/sing-box"
+            go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+            go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+            # Yalnızca bu uygulamanın kullandığı özellikler ve ARM ABI'leri.
+            # Tailscale/OpenVPN/USBIP/legacy varyantı belleği ve süreyi gereksiz büyütür.
+            export GOMAXPROCS=2 GOFLAGS=-p=2
+            "$(go env GOPATH)/bin/gomobile" bind -v \
+              -o libbox.aar -target android/arm,android/arm64 -androidapi 24 \
+              -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
+              -ldflags "-X github.com/sagernet/sing-box/constant.Version=${SING_BOX_VERSION} -s -w -buildid= -checklinkname=0" \
+              -tags "with_gvisor,with_quic,with_wireguard,with_utls,badlinkname,tfogo_checklinkname0" \
+              ./experimental/libbox
+            mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+            cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          } > /tmp/libbox-build.log 2>&1; then
+            output=$(tail -80 /tmp/libbox-build.log)
+            msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+            echo "::error::$msg"
+            exit 1
+          fi
+          tail -20 /tmp/libbox-build.log
           ls -lh "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
 
       - name: Build release APK
