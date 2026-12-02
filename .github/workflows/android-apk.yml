@@ -1,0 +1,86 @@
+name: Android APK build
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      ANDROID_NDK_HOME: ${{ github.workspace }}/.android-sdk/ndk/28.0.13004108
+      SING_BOX_VERSION: v1.14.7
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache: false
+
+      - name: Set up Android SDK 37
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform, build tools and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.0.13004108"
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf '8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > "$ANDROID_HOME/licenses/android-sdk-license"
+
+      - name: Build sing-box libbox AAR from source
+        run: |
+          git clone --depth 1 --branch "$SING_BOX_VERSION" \
+            https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
+          cd "$RUNNER_TEMP/sing-box"
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+          go run ./cmd/internal/build_libbox -target android
+          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+          cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+          ls -lh "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Verify alignment and upload APK
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK"
+          mkdir -p android/dist
+          cp "$APK" "android/dist/CloudX-Flare-v0.1.0-unsigned.apk"
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.0-unsigned.apk > SHA256SUMS)
+
+      - name: Upload APK for local signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudX-Flare-apk
+          path: |
+            android/dist/CloudX-Flare-v0.1.0-unsigned.apk
+            android/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

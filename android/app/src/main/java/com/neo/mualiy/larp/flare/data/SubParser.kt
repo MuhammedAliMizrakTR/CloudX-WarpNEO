@@ -1,0 +1,407 @@
+package com.neo.mualiy.larp.flare.data
+
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.URL
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.util.zip.GZIPInputStream
+import java.util.zip.Inflater
+
+/**
+ * Python `subs.py` modülünün Android portu.
+ * Base64 liste + düz URI listesi + basit Clash YAML; sn:// kısayolları.
+ */
+object SubParser {
+
+    val SUB_SOURCES: Map<String, Pair<String, String>> = linkedMapOf(
+        "alirewa" to ("https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt"
+            to "trojan + vless, 15 dk'da bir"),
+        "dabao" to ("https://raw.githubusercontent.com/DaBao-Lee/V2RayN-NodeShare/main/base64"
+            to "vless/ss/socks/trojan, Çince ad + ülke"),
+        "miladtahanian" to ("https://raw.githubusercontent.com/miladtahanian/Config-Collector/main/mixed_iran.txt"
+            to "315+ proxy, en büyük liste"),
+        "pawdroid" to ("https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
+            to "ss/vless/hysteria2, 6 saatte bir"),
+        "barry-far" to ("https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt"
+            to "202+ ss proxy, bayrak emojili"),
+        "0xradikal" to ("https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt"
+            to "vless/vmess/ss"),
+    )
+
+    // --- sn:// -----------------------------------------------------------
+
+    fun decodeSnLink(link: String): String {
+        require(link.startsWith("sn://", true)) { "sn:// bağlantısı değil" }
+        val uri = URI(link)
+        val payload = uri.rawQuery ?: uri.path.orEmpty()
+        require(payload.isNotBlank()) { "sn:// yükü boş" }
+        val bytes = Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP)
+        val inflated = try {
+            val inflater = Inflater()
+            inflater.setInput(bytes)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n == 0 && (inflater.needsDictionary() || inflater.needsInput())) break
+                out.write(buf, 0, n)
+            }
+            inflater.end()
+            out.toByteArray()
+        } catch (_: Exception) {
+            bytes
+        }
+        val text = String(inflated, StandardCharsets.UTF_8)
+        return Regex("https?://[^\\s\\x00-\\x1F\\x7F]+")
+            .find(text)?.value?.trimEnd('\u0000')
+            ?: error("sn:// yükünde URL bulunamadı")
+    }
+
+    fun normalizeUrl(input: String): String =
+        if (input.startsWith("sn://", true)) decodeSnLink(input.trim()) else input.trim()
+
+    fun nameFromUrl(url: String): String {
+        val uri = URI(url)
+        val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+        val label = if (uri.host?.endsWith("raw.githubusercontent.com") == true && parts.size >= 2)
+            parts.take(2).joinToString("-") else parts.lastOrNull() ?: uri.host ?: "sub"
+        return label.replace(Regex("\\.(txt|yaml|yml|json|b64|base64|sub)$"), "")
+            .replace(Regex("[^A-Za-z0-9_-]"), "-").trim('-').ifBlank { "sub" }
+    }
+
+    // --- çekme -----------------------------------------------------------
+
+    suspend fun fetch(url: String, timeoutMs: Int = 25_000): String =
+        withContext(Dispatchers.IO) {
+            val conn = URL(normalizeUrl(url)).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1")
+                conn.setRequestProperty("Accept", "*/*")
+                conn.setRequestProperty("Accept-Encoding", "identity")
+                if (conn.responseCode !in 200..299) {
+                    error("Abonelik sunucusu HTTP ${conn.responseCode} döndü")
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                val text = String(bytes, StandardCharsets.UTF_8)
+                // Bazı sunucular yanlışlıkla gzip döndürür.
+                if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
+                    GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
+                } else text
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    // --- ülke ------------------------------------------------------------
+
+    private val FLAG_REGEX = Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]")
+    private val FLAG_OFFSET = 0x1F1E6
+
+    private val COUNTRY_TR = mapOf(
+        "TÜRKİYE" to "TR", "ALMANYA" to "DE", "HOLLANDA" to "NL",
+        "İNGİLTERE" to "GB", "BİRLEŞİK KRALLIK" to "GB", "FRANSA" to "FR",
+        "İRLANDA" to "IE", "BELÇİKA" to "BE", "İSVEÇ" to "SE", "NORVEÇ" to "NO",
+        "FİNLANDİYA" to "FI", "DANİMARKA" to "DK", "POLONYA" to "PL", "AVUSTURYA" to "AT",
+        "İSVİÇRE" to "CH", "İTALYA" to "IT", "İSPANYA" to "ES", "PORTEKİZ" to "PT",
+        "YUNANİSTAN" to "GR", "ROMANYA" to "RO", "BULGARİSTAN" to "BG",
+        "MACARİSTAN" to "HU", "ÇEKYA" to "CZ", "UKRAYNA" to "UA", "RUSYA" to "RU",
+        "ABD" to "US", "AMERİKA" to "US", "KANADA" to "CA", "BREZİLYA" to "BR",
+        "JAPONYA" to "JP", "GÜNEY KORE" to "KR", "ÇİN" to "CN", "HİNDİSTAN" to "IN",
+        "AVUSTRALYA" to "AU", "YENİ ZELANDA" to "NZ", "GÜNEY AFRİKA" to "ZA",
+        "SINGAPUR" to "SG", "ENDONEZYA" to "ID", "MALEZYA" to "MY", "TAYLAND" to "TH",
+    )
+    private val COUNTRY_EN = mapOf(
+        "TURKEY" to "TR", "GERMANY" to "DE", "NETHERLANDS" to "NL", "HOLLAND" to "NL",
+        "UNITED KINGDOM" to "GB", "GREAT BRITAIN" to "GB", "ENGLAND" to "GB",
+        "FRANCE" to "FR", "IRELAND" to "IE", "BELGIUM" to "BE", "SWEDEN" to "SE",
+        "NORWAY" to "NO", "FINLAND" to "FI", "DENMARK" to "DK", "POLAND" to "PL",
+        "AUSTRIA" to "AT", "SWITZERLAND" to "CH", "ITALY" to "IT", "SPAIN" to "ES",
+        "PORTUGAL" to "PT", "GREECE" to "GR", "ROMANIA" to "RO", "BULGARIA" to "BG",
+        "HUNGARY" to "HU", "CZECHIA" to "CZ", "CZECH REPUBLIC" to "CZ",
+        "UKRAINE" to "UA", "RUSSIA" to "RU", "UNITED STATES" to "US", "USA" to "US",
+        "CANADA" to "CA", "BRAZIL" to "BR", "JAPAN" to "JP", "SOUTH KOREA" to "KR",
+        "KOREA" to "KR", "CHINA" to "CN", "INDIA" to "IN", "AUSTRALIA" to "AU",
+        "NEW ZEALAND" to "NZ", "SOUTH AFRICA" to "ZA", "SINGAPORE" to "SG",
+        "INDONESIA" to "ID", "MALAYSIA" to "MY", "THAILAND" to "TH",
+        "ESTONIA" to "EE", "LATVIA" to "LV", "LITHUANIA" to "LT", "SLOVENIA" to "SI",
+        "CROATIA" to "HR", "SERBIA" to "RS", "SLOVAKIA" to "SK", "ICELAND" to "IS",
+        "LUXEMBOURG" to "LU", "MALTA" to "MT", "CYPRUS" to "CY", "ISRAEL" to "IL",
+        "UNITED ARAB EMIRATES" to "AE", "SAUDI ARABIA" to "SA", "EGYPT" to "EG",
+        "MOROCCO" to "MA", "KENYA" to "KE", "NIGERIA" to "NG", "SEYCHELLES" to "SC",
+    )
+    private val COUNTRY_ZH = mapOf(
+        "中国" to "CN", "香港" to "HK", "台湾" to "TW", "美国" to "US", "日本" to "JP",
+        "韩国" to "KR", "新加坡" to "SG", "马来西亚" to "MY", "泰国" to "TH", "越南" to "VN",
+        "印度尼西亚" to "ID", "菲律宾" to "PH", "印度" to "IN", "巴基斯坦" to "PK",
+        "德国" to "DE", "法国" to "FR", "英国" to "GB", "荷兰" to "NL", "比利时" to "BE",
+        "瑞士" to "CH", "奥地利" to "AT", "意大利" to "IT", "西班牙" to "ES",
+        "葡萄牙" to "PT", "瑞典" to "SE", "挪威" to "NO", "芬兰" to "FI", "丹麦" to "DK",
+        "冰岛" to "IS", "爱尔兰" to "IE", "波兰" to "PL", "捷克" to "CZ",
+        "斯洛伐克" to "SK", "匈牙利" to "HU", "罗马尼亚" to "RO", "保加利亚" to "BG",
+        "希腊" to "GR", "克罗地亚" to "HR", "塞尔维亚" to "RS", "斯洛文尼亚" to "SI",
+        "乌克兰" to "UA", "俄罗斯" to "RU", "白俄罗斯" to "BY", "立陶宛" to "LT",
+        "拉脱维亚" to "LV", "爱沙尼亚" to "EE", "卢森堡" to "LU", "摩尔多瓦" to "MD",
+        "塞浦路斯" to "CY", "马耳他" to "MT", "土耳其" to "TR", "以色列" to "IL",
+        "阿联酋" to "AE", "沙特阿拉伯" to "SA", "卡塔尔" to "QA", "科威特" to "KW",
+        "巴林" to "BH", "阿曼" to "OM", "约旦" to "JO", "黎巴嫩" to "LB",
+        "伊拉克" to "IQ", "伊朗" to "IR", "埃及" to "EG", "摩洛哥" to "MA",
+        "阿尔及利亚" to "DZ", "突尼斯" to "TN", "肯尼亚" to "KE", "尼日利亚" to "NG",
+        "加纳" to "GH", "南非" to "ZA", "坦桑尼亚" to "TZ", "乌干达" to "UG",
+        "毛里求斯" to "MU", "塞舌尔" to "SC", "马达加斯加" to "MG", "莫桑比克" to "MZ",
+        "加拿大" to "CA", "墨西哥" to "MX", "巴西" to "BR", "阿根廷" to "AR",
+        "智利" to "CL", "哥伦比亚" to "CO", "秘鲁" to "PE", "委内瑞拉" to "VE",
+        "澳大利亚" to "AU", "新西兰" to "NZ", "斐济" to "FJ", "巴布亚新几内亚" to "PG",
+    )
+    private val COUNTRY_ZH_ALIAS = mapOf(
+        "阿拉伯" to "SA", "南韩" to "KR", "北韩" to "KP", "英格兰" to "GB",
+        "苏格兰" to "GB", "威尔士" to "GB", "北爱尔兰" to "GB", "大不列颠" to "GB",
+        "老挝" to "LA", "汉城" to "KR", "留尼汪" to "RE", "法属圭亚那" to "GF",
+        "波多黎各" to "PR", "关岛" to "GU", "新喀里多尼亚" to "NC",
+    )
+
+    fun guessCountry(name: String): String {
+        val text = name
+        // Bayrak emojisi: iki regional indicator (U+1F1E6..U+1F1FF)
+        var i = 0
+        while (i + 1 < text.length) {
+            val a = text[i].code
+            val b = text[i + 1].code
+            if (a in FLAG_OFFSET..(FLAG_OFFSET + 25) &&
+                b in FLAG_OFFSET..(FLAG_OFFSET + 25)) {
+                val code = ((a - FLAG_OFFSET) shl 8 or (b - FLAG_OFFSET)) + 65
+                return code.toChar().toString() + ((code shr 8) + 65).toChar()
+            }
+            i++
+        }
+        val upper = text.uppercase()
+        val patterns = listOf(
+            Regex("\\b([A-Z]{2})\\s*[-_|]\\s*\\d+"),
+            Regex("[|\\[(]\\s*([A-Z]{2})\\s*[|\\])]"),
+            Regex("\\b([A-Z]{2})\\s+\\d+\\b"),
+        )
+        for (pattern in patterns) {
+            val m = pattern.find(upper) ?: continue
+            val code = m.groupValues[1]
+            if (code in KNOWN_CODES) return code
+        }
+        for ((word, code) in COUNTRY_EN) if (word.length > 4 && word in upper) return code
+        for ((word, code) in COUNTRY_TR) if (word.length > 4 && word in upper) return code
+        val zh = LinkedHashMap<String, String>()
+        COUNTRY_ZH_ALIAS.forEach { (k, v) -> zh[k] = v }
+        COUNTRY_ZH.forEach { (k, v) -> zh.putIfAbsent(k, v) }
+        return zh.entries.sortedByDescending { it.key.length }
+            .firstOrNull { it.key in text }?.value.orEmpty()
+    }
+
+    private val KNOWN_CODES: Set<String> = (
+        COUNTRY_TR.values + COUNTRY_EN.values + COUNTRY_ZH.values).toSet()
+
+    // --- URI ayrıştırma --------------------------------------------------
+
+    private fun unquote(s: String): String =
+        try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
+
+    fun parseUri(line: String): ProxyEntry? {
+        val text = line.trim()
+        if (text.isEmpty() || text.startsWith('#')) return null
+        val idx = text.indexOf("://")
+        if (idx <= 0) return null
+        val scheme = text.substring(0, idx).lowercase()
+        var rest = text.substring(idx + 3)
+        if (scheme !in setOf("vmess", "vless", "trojan", "ss", "ssr", "socks5",
+                "socks5h", "socks", "http", "https", "hysteria2", "hy2",
+                "hysteria", "tuic")) return null
+        var name = ""
+        val hash = rest.indexOf('#')
+        if (hash >= 0) {
+            name = unquote(rest.substring(hash + 1)); rest = rest.substring(0, hash)
+        }
+        var query = ""
+        val qm = rest.indexOf('?')
+        if (qm >= 0) {
+            query = rest.substring(qm + 1); rest = rest.substring(0, qm)
+        }
+        val params = query.split('&').mapNotNull {
+            val p = it.split('=', limit = 2)
+            if (p.size == 2) unquote(p[0]) to unquote(p[1]) else null
+        }.toMap()
+        val at = rest.lastIndexOf('@')
+        val userinfo = if (at >= 0) rest.substring(0, at) else ""
+        val authority = if (at >= 0) rest.substring(at + 1) else rest
+        val host: String
+        val port: Int
+        if (authority.startsWith('[')) {
+            val close = authority.indexOf(']')
+            if (close < 0) return null
+            host = authority.substring(1, close)
+            port = authority.substring(close + 1).removePrefix(":").toIntOrNull() ?: return null
+        } else {
+            val colon = authority.lastIndexOf(':')
+            if (colon < 0) return null
+            host = authority.substring(0, colon)
+            port = authority.substring(colon + 1).toIntOrNull() ?: return null
+        }
+        var uuid = unquote(userinfo.substringBefore(':', userinfo))
+        var password = if (':' in userinfo) unquote(userinfo.substringAfter(':')) else ""
+        var method = ""
+        when (scheme) {
+            "vmess" -> {
+                // vmess://base64(JSON) biçimi: authority yoktur, tüm gövde JSON'dur.
+                val jsonText = String(Base64.decode(rest, Base64.DEFAULT), StandardCharsets.UTF_8)
+                val o = JSONObject(jsonText)
+                return ProxyEntry(
+                    scheme = scheme, name = o.optString("ps", name),
+                    host = o.optString("add"), port = o.optString("port").toIntOrNull() ?: 443,
+                    uuid = o.optString("id"),
+                    method = o.optString("scy", "auto"),
+                    params = buildMap {
+                        put("type", o.optString("net", "tcp"))
+                        put("host", o.optString("host")); put("path", o.optString("path"))
+                        put("security", o.optString("tls")); put("sni", o.optString("sni"))
+                    },
+                    country = guessCountry(o.optString("ps", name)), raw = text,
+                )
+            }
+            "ss" -> {
+                val decoded = decodeBase64Fuzzy(userinfo)
+                if (decoded != null) {
+                    val content = String(decoded, StandardCharsets.UTF_8)
+                    if (':' in content) {
+                        method = content.substringBefore(':'); password = content.substringAfter(':')
+                        uuid = ""
+                    }
+                } else if (userinfo.isNotBlank()) {
+                    val content = unquote(userinfo)
+                    if (':' in content) {
+                        method = content.substringBefore(':'); password = content.substringAfter(':')
+                        uuid = ""
+                    }
+                }
+            }
+            "trojan" -> { password = unquote(userinfo); uuid = "" }
+            "tuic" -> {
+                uuid = userinfo.substringBefore(':'); password = userinfo.substringAfter(':', "")
+            }
+            "hysteria2", "hy2", "hysteria" -> { password = unquote(userinfo); uuid = "" }
+        }
+        val entry = ProxyEntry(
+            scheme = scheme, name = name, host = host, port = port,
+            uuid = uuid, password = password, method = method, params = params,
+            country = guessCountry(name), raw = text,
+        )
+        return entry
+    }
+
+    private fun decodeBase64Fuzzy(s: String): ByteArray? = try {
+        Base64.decode(s, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
+    } catch (_: Exception) { null }
+
+    private fun maybeBase64(text: String): String? {
+        val compact = text.replace(Regex("\\s+"), "")
+        if (compact.length < 16) return null
+        val decoded = decodeBase64Fuzzy(compact) ?: return null
+        val out = String(decoded, StandardCharsets.UTF_8)
+        return if (out.contains("://") || out.contains("proxies:")) out else null
+    }
+
+    fun parseSubscription(text: String): List<ProxyEntry> {
+        if (text.isBlank()) return emptyList()
+        val body = maybeBase64(text) ?: text
+        val entries = body.lineSequence().mapNotNull { parseUri(it) }.toList()
+        if (entries.isNotEmpty()) return entries.distinctBy {
+            Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password })
+        }
+        // Çok basit Clash YAML: - {name: ..., type: vless, server: ..., port: ...}
+        if (body.contains("proxies:")) {
+            val re = Regex("^\\s*-\\s*\\{(.*)\\}\\s*$", RegexOption.MULTILINE)
+            return re.findAll(body).mapNotNull { m ->
+                val fields = m.groupValues[1].split(',').mapNotNull {
+                    val p = it.split(':', limit = 2)
+                    if (p.size == 2) p[0].trim().trim('"', '\'') to
+                        p[1].trim().trim('"', '\'') else null
+                }.toMap()
+                val type = fields["type"]?.lowercase() ?: return@mapNotNull null
+                val host = fields["server"] ?: return@mapNotNull null
+                val port = fields["port"]?.toIntOrNull() ?: return@mapNotNull null
+                val n = fields["name"].orEmpty()
+                val e = ProxyEntry(
+                    scheme = when (type) { "shadowsocks" -> "ss"; else -> type },
+                    name = n, host = host, port = port,
+                    uuid = fields["uuid"].orEmpty(), password = fields["password"].orEmpty(),
+                    method = fields["cipher"] ?: fields["method"].orEmpty(),
+                    params = mapOf(
+                        "type" to (fields["network"] ?: "tcp"),
+                        "security" to if (fields["tls"] == "true") "tls" else "",
+                        "sni" to (fields["servername"] ?: fields["sni"].orEmpty()),
+                    ),
+                    country = guessCountry(n),
+                )
+                if (e.scheme in setOf("vless", "trojan", "ss", "vmess", "socks5",
+                        "hysteria2", "tuic", "ssr", "http", "https")) e else null
+            }.distinctBy { Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password }) }
+                .toList()
+        }
+        return emptyList()
+    }
+
+    // --- canlılık + IP coğrafyası ----------------------------------------
+
+    suspend fun checkAlive(entry: ProxyEntry, timeoutMs: Int = 5_000): ProxyEntry =
+        withContext(Dispatchers.IO) {
+            val start = System.nanoTime()
+            try {
+                val addr = InetSocketAddress(entry.host, entry.port)
+                val socket = java.net.Socket()
+                socket.connect(addr, timeoutMs)
+                socket.soTimeout = timeoutMs
+                socket.close()
+                entry.alive = true
+                entry.rttMs = (System.nanoTime() - start) / 1_000_000.0
+            } catch (e: Exception) {
+                entry.alive = false
+            }
+            entry
+        }
+
+    private fun geoIp(ip: String, timeoutMs: Int): String = try {
+        val conn = URL("http://ip-api.com/json/$ip?fields=countryCode")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
+        conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1")
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        JSONObject(text).optString("countryCode").uppercase()
+    } catch (_: Exception) { "" }
+
+    suspend fun locateMissing(entries: List<ProxyEntry>, limit: Int = 40): Int =
+        coroutineScope {
+            val targets = entries.filter { it.country.isBlank() }.take(limit)
+            targets.map { e ->
+                async(Dispatchers.IO) {
+                    val ip = try {
+                        java.net.InetAddress.getByName(e.host).hostAddress ?: ""
+                    } catch (_: Exception) { "" }
+                    if (ip.isBlank()) "" else geoIp(ip, 6_000)
+                }
+            }.awaitAll().forEachIndexed { idx, code ->
+                if (code.isNotBlank()) {
+                    targets[idx].country = code
+                    targets[idx].geoGuessed = true
+                }
+            }
+            targets.count { it.geoGuessed }
+        }
+}

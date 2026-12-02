@@ -31,3 +31,19 @@ cloudx-*.conf
 # Venv
 .venv/
 venv/
+
+# Android / Gradle
+.gradle/
+android/**/local.properties
+android/**/build/
+android/**/.cxx/
+android/**/.kotlin/
+*.jks
+*.keystore
+android/secrets/
+android/app/libs/
+
+# Android imza bilgileri asla Git'e girmez
+keystore.properties
+*.apk
+*.aab

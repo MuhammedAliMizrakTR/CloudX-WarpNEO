@@ -1,0 +1,103 @@
+package com.neo.mualiy.larp.flare.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Python `exporters.py::export_singbox` çıktısının Android karşılığı. */
+object SingBoxConfig {
+
+    fun build(profile: WarpProfile, proxy: ProxyEntry? = null): String {
+        val root = JSONObject()
+        root.put("log", JSONObject().put("level", "info").put("timestamp", true))
+        root.put("dns", JSONObject().apply {
+            put("servers", JSONArray().apply {
+                put(JSONObject().put("type", "udp").put("server", "1.1.1.1").put("detour", "warp"))
+                put(JSONObject().put("type", "udp").put("server", "1.0.0.1").put("detour", "warp"))
+            })
+        })
+        root.put("inbounds", JSONArray().put(JSONObject().apply {
+            put("type", "tun"); put("tag", "in"); put("interface_name", "flare0")
+            put("inet4_address", JSONArray().put("172.19.0.1/30"))
+            put("inet6_address", JSONArray().put("fdfe:dcba:9876::1/126"))
+            put("mtu", 1500); put("auto_route", true); put("strict_route", false)
+            put("stack", "mixed"); put("sniff", true)
+        }))
+
+        val outbounds = JSONArray()
+        outbounds.put(JSONObject().apply {
+            put("type", "wireguard"); put("tag", "warp")
+            put("server", profile.endpointHost); put("server_port", profile.endpointPort)
+            put("local_address", JSONArray().put(profile.addressV4).put(profile.addressV6))
+            put("private_key", profile.privateKey); put("peer_public_key", profile.peerPublicKey)
+            put("mtu", 1280)
+            if (proxy != null) put("detour", "exit-proxy")
+        })
+        proxy?.let { outbounds.put(proxyOutbound(it)) }
+        root.put("outbounds", outbounds)
+        root.put("route", JSONObject().apply {
+            put("rules", JSONArray().put(JSONObject().put("action", "sniff")))
+            put("final", "warp")
+        })
+        return root.toString(2)
+    }
+
+    private fun proxyOutbound(e: ProxyEntry): JSONObject {
+        val scheme = e.scheme.lowercase()
+        val out = JSONObject().put("type", when (scheme) {
+            "socks5", "socks5h", "socks" -> "socks"
+            "hy2" -> "hysteria2"
+            "hysteria" -> "hysteria"
+            else -> scheme
+        }).put("tag", "exit-proxy").put("server", e.host).put("server_port", e.port)
+        val tls = e.params["security"] in setOf("tls", "reality", "xtls") ||
+            scheme in setOf("trojan", "hysteria2", "hy2", "tuic")
+        val sni = e.params["sni"] ?: e.params["servername"] ?: e.params["host"] ?: e.host
+        when (scheme) {
+            "socks5", "socks5h", "socks" -> {
+                out.put("version", "5")
+                if (e.uuid.isNotBlank()) out.put("username", e.uuid)
+                if (e.password.isNotBlank()) out.put("password", e.password)
+            }
+            "ss" -> out.put("method", e.method).put("password", e.password)
+            "trojan" -> out.put("password", e.password)
+            "vless" -> {
+                out.put("uuid", e.uuid)
+                e.params["flow"]?.takeIf { it.isNotBlank() }?.let { out.put("flow", it) }
+            }
+            "vmess" -> {
+                out.put("uuid", e.uuid).put("security", e.method.ifBlank { "auto" })
+            }
+            "hysteria2", "hy2", "hysteria" -> out.put("password", e.password)
+            "tuic" -> {
+                out.put("uuid", e.uuid).put("password", e.password)
+                (e.params["congestion_control"] ?: e.params["congestion-controller"])
+                    ?.let { out.put("congestion_control", it) }
+            }
+            "http", "https" -> {
+                if (e.uuid.isNotBlank()) out.put("username", e.uuid)
+                if (e.password.isNotBlank()) out.put("password", e.password)
+            }
+        }
+        if (scheme in setOf("vless", "vmess", "trojan", "hysteria2", "hy2", "hysteria", "tuic")) {
+            out.put("tls", JSONObject().apply {
+                put("enabled", tls); put("server_name", sni)
+                e.params["fingerprint"]?.let { put("utls", JSONObject().put("enabled", true)
+                    .put("fingerprint", it)) }
+            })
+            val net = e.params["type"] ?: e.params["network"] ?: "tcp"
+            val path = e.params["path"].orEmpty()
+            val host = e.params["host"].orEmpty()
+            when (net) {
+                "ws", "websocket" -> out.put("transport", JSONObject().apply {
+                    put("type", "ws"); put("path", path)
+                    put("headers", JSONObject().put("Host", host))
+                })
+                "grpc" -> out.put("transport", JSONObject().put("type", "grpc")
+                    .put("service_name", path.trimStart('/')))
+                "h2", "http" -> out.put("transport", JSONObject().put("type", "http")
+                    .put("host", JSONArray().put(host)).put("path", path))
+            }
+        }
+        return out
+    }
+}

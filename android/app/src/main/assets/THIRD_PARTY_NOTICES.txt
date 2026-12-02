@@ -1,0 +1,22 @@
+CloudX Flare third-party notices
+================================
+
+sing-box / libbox
+  Project: https://github.com/SagerNet/sing-box
+  Version: v1.14.7
+  License: GNU General Public License v3.0 or later
+  The Android native engine is built from the unmodified upstream source.
+  Corresponding source: https://github.com/SagerNet/sing-box/tree/v1.14.7
+  Build integration and Android application source are provided in this repository.
+
+Bouncy Castle
+  Project: https://www.bouncycastle.org/
+  Artifact: bcprov-jdk18on 1.83
+  License: MIT-style Bouncy Castle License
+  Used for X25519 key generation on Android API 24+.
+
+AndroidX / Jetpack Compose
+  Project: https://android.googlesource.com/platform/frameworks/support/
+  License: Apache License 2.0
+
+The CloudX-WarpNEO project license is provided in the repository root LICENSE file.
