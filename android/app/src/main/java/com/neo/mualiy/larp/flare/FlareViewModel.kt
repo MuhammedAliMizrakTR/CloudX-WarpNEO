@@ -241,21 +241,19 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _ui.update { it.copy(loadingProxies = true,
-            progress = "TCP testi hazırlanıyor…", message = "TCP testi çalışıyor…") }
+            progress = "TCP testi çalışıyor…", message = "TCP testi çalışıyor…") }
         viewModelScope.launch {
             try {
-                // Kopyalama ve test tamamen arka planda; WARP profili gerekmez.
+                // Test kopyalari arka planda tutulur; UI listesi test bitene kadar
+                // degistirilmez. Boylece buyuk liste her ilerlemede yeniden
+                // filtrelenip siralanmaz ve ana thread kilitlenmez.
                 val entries = withContext(Dispatchers.Default) { original.map { it.copy() } }
                 entries.forEach {
                     it.health = ProxyHealth.UNKNOWN
                     it.healthDetail = ""; it.urlLatencyMs = 0.0; it.rttMs = 0.0
                 }
-                _ui.update { it.copy(proxies = entries) }
                 val healthy = ProxyTcpTester.test(entries,
-                    System.nanoTime() + 45_000_000_000L) {
-                    _ui.update { state -> state.copy(proxies = entries,
-                        progress = "TCP testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
-                }
+                    System.nanoTime() + 45_000_000_000L) { }
                 val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
                 val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
                 _ui.update { it.copy(proxies = entries,

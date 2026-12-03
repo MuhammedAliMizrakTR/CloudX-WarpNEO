@@ -18,11 +18,12 @@ internal fun <T> drainTunItems(
     hasNext: () -> Boolean,
     next: () -> T,
     consume: (T) -> Unit,
-) {
+): Int {
     var count = 0
     while (hasNext()) {
         if (count >= maxItems) error("TUN $label siniri asildi ($maxItems)")
         consume(next())
         count++
     }
+    return count
 }

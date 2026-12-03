@@ -19,8 +19,8 @@ object LibboxRuntime {
             fixAndroidStack = false
             logMaxLines = 500
             crashReportSource = "Flare"
-            appVersion = "0.1.10"
-            appMarketingVersion = "0.1.10"
+            appVersion = "0.1.11"
+            appMarketingVersion = "0.1.11"
         })
         ready = true
     }
