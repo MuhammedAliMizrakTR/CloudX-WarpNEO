@@ -1,0 +1,80 @@
+name: Verify signed Android APK
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - ".github/workflows/android-apk-verify.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      MANIFEST_SHA: 277da6a63f5149859b4593cc1e17f9af18df08b7
+      EXPECTED_CERT_SHA256: a5185057bcbfba4e18c134e6407f96f0fa9e99a8995efb38393267af98f44249
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
+
+      - name: Install build tools
+        run: sdkmanager "build-tools;37.0.0"
+
+      - name: Reconstruct signed APK from Git blobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$MANIFEST_SHA" --jq '.content' | base64 -d > /tmp/signed-apk-manifest.json
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest = json.load(open("/tmp/signed-apk-manifest.json"))
+          output = "/tmp/CloudX-Flare-v0.1.0.apk"
+          digest = hashlib.sha256()
+          written = 0
+          with open(output, "wb") as out:
+              for chunk in manifest["chunks"]:
+                  raw = subprocess.check_output([
+                      "gh", "api", f"repos/{repo}/git/blobs/{chunk['sha']}", "--jq", ".content"
+                  ])
+                  data = base64.b64decode(raw)
+                  if len(data) != chunk["size"]:
+                      raise SystemExit("APK chunk size mismatch")
+                  out.write(data)
+                  digest.update(data)
+                  written += len(data)
+          if written != manifest["size"] or digest.hexdigest() != manifest["sha256"]:
+              raise SystemExit("APK integrity check failed")
+          print(f"APK SHA-256: {digest.hexdigest()}")
+          PY
+
+      - name: Verify APK signature and alignment
+        run: |
+          APK=/tmp/CloudX-Flare-v0.1.0.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apksigner-verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
+          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" /tmp/apksigner-verify.txt
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK" > /tmp/zipalign-verify.txt
+          tail -5 /tmp/zipalign-verify.txt
+          echo "::notice::Signed APK verified with v2/v3, expected certificate, and 4-byte alignment."
