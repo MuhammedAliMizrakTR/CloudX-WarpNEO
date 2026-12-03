@@ -8,7 +8,6 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.OsConstants
 import android.util.Log
 import com.neo.mualiy.larp.flare.MainActivity
 import com.neo.mualiy.larp.flare.R
@@ -230,10 +229,13 @@ internal fun networkInterfaceFlags(
     isPointToPoint: Boolean,
     supportsMulticast: Boolean,
 ): Int {
+    // Linux/Android IFF_* değerleri kararlı ABI'dır. Sayısal kullanmak bu
+    // saf fonksiyonun JVM birim testlerinde de gerçek bayrakları doğrulamasını
+    // sağlar (mockable android.jar bazı OsConstants alanlarını sıfırlar).
     var flags = 0
-    if (hasInternet) flags = flags or OsConstants.IFF_UP or OsConstants.IFF_RUNNING
-    if (isLoopback) flags = flags or OsConstants.IFF_LOOPBACK
-    if (isPointToPoint) flags = flags or OsConstants.IFF_POINTOPOINT
-    if (supportsMulticast) flags = flags or OsConstants.IFF_MULTICAST
+    if (hasInternet) flags = flags or 0x1 or 0x40 // IFF_UP | IFF_RUNNING
+    if (isLoopback) flags = flags or 0x8 // IFF_LOOPBACK
+    if (isPointToPoint) flags = flags or 0x10 // IFF_POINTOPOINT
+    if (supportsMulticast) flags = flags or 0x20 // IFF_MULTICAST
     return flags
 }
