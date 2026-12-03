@@ -1,4 +1,4 @@
-name: Transfer unsigned Android release APK
+name: Upload signed Android release APK
 
 on:
   push:
@@ -16,48 +16,15 @@ jobs:
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
-      UNSIGNED_MANIFEST_SHA: 8a80bd6b96c4cc6b4c75a995e568269f76c42b13
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Reconstruct unsigned APK from Git blobs
-        run: |
-          test "$UNSIGNED_MANIFEST_SHA" = "8a80bd6b96c4cc6b4c75a995e568269f76c42b13"
-          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$UNSIGNED_MANIFEST_SHA" --jq '.content' | base64 -d > /tmp/unsigned-apk-manifest.json
-          python3 - <<'PY'
-          import base64
-          import hashlib
-          import json
-          import os
-          import subprocess
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          manifest = json.load(open("/tmp/unsigned-apk-manifest.json"))
-          output = "/tmp/CloudX-Flare-v0.1.2-unsigned.apk"
-          digest = hashlib.sha256()
-          written = 0
-          with open(output, "wb") as out:
-              for chunk in manifest["chunks"]:
-                  raw = subprocess.check_output([
-                      "gh", "api", f"repos/{repo}/git/blobs/{chunk['sha']}", "--jq", ".content"
-                  ])
-                  data = base64.b64decode(raw)
-                  if len(data) != chunk["size"]:
-                      raise SystemExit("APK chunk size mismatch")
-                  out.write(data)
-                  digest.update(data)
-                  written += len(data)
-          expected = "a789ff8dd50f5d2c6dda1c8f901d243ee2ff0d650704f4357bf37b5a46dab22a"
-          if written != manifest["size"] or digest.hexdigest() != expected:
-              raise SystemExit("APK integrity check failed")
-          print(f"Unsigned APK SHA-256: {digest.hexdigest()}")
-          PY
-
       - name: Create chunked Git blobs
         id: blob
         run: |
-          python3 - "/tmp/CloudX-Flare-v0.1.2-unsigned.apk" "$GITHUB_REPOSITORY" "$GITHUB_OUTPUT" <<'PY'
+          python3 - "android/dist/CloudX-Flare-v0.1.2.apk" "$GITHUB_REPOSITORY" "$GITHUB_OUTPUT" <<'PY'
           import base64
           import hashlib
           import json
