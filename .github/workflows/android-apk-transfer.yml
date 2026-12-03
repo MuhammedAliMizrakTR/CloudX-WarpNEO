@@ -1,0 +1,95 @@
+name: Transfer Android APK artifact
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - ".github/workflows/android-apk-transfer.yml"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: CloudX-Flare-apk
+          path: apk
+          run-id: 47102384319
+          github-token: ${{ github.token }}
+
+      - name: Create chunked Git blobs
+        id: blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(find apk -name '*.apk' -print -quit)
+          test -n "$APK"
+          python3 - "$APK" "$GITHUB_REPOSITORY" "$GITHUB_OUTPUT" <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+          apk_path, repository, output_path = sys.argv[1:]
+          chunk_size = 8 * 1024 * 1024
+          chunks = []
+          digest = hashlib.sha256()
+          total_size = 0
+
+          def create_blob(content):
+              with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                  json.dump({"content": base64.b64encode(content).decode("ascii"),
+                             "encoding": "base64"}, f)
+                  request_path = f.name
+              try:
+                  result = subprocess.run(
+                      ["gh", "api", "--method", "POST",
+                       f"repos/{repository}/git/blobs", "--input", request_path,
+                       "--jq", ".sha"],
+                      check=True, capture_output=True, text=True,
+                  )
+                  return result.stdout.strip()
+              finally:
+                  os.unlink(request_path)
+
+          with open(apk_path, "rb") as apk:
+              while True:
+                  chunk = apk.read(chunk_size)
+                  if not chunk:
+                      break
+                  sha = create_blob(chunk)
+                  chunks.append({"sha": sha, "size": len(chunk)})
+                  digest.update(chunk)
+                  total_size += len(chunk)
+                  print(f"uploaded chunk {len(chunks)}: {sha} ({len(chunk)} bytes)", flush=True)
+
+          manifest = {
+              "size": total_size,
+              "sha256": digest.hexdigest(),
+              "chunks": chunks,
+          }
+          manifest_sha = create_blob(json.dumps(manifest, separators=(",", ":")).encode())
+          with open(output_path, "a", encoding="utf-8") as f:
+              f.write(f"sha={manifest_sha}\n")
+          os.makedirs("blob-ref", exist_ok=True)
+          with open("blob-ref/manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          print(f"manifest: {manifest_sha}", flush=True)
+          PY
+
+      - name: Upload blob manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudX-Flare-apk-manifest-${{ steps.blob.outputs.sha }}
+          path: blob-ref/manifest.json
+          if-no-files-found: error
+          retention-days: 1
