@@ -76,6 +76,7 @@ object SingBoxConfig {
         val type = when (scheme) {
             "socks5", "socks5h", "socks" -> "socks"
             "hy2" -> "hysteria2"
+            "https" -> "http" // sing-box HTTPS proxy'si HTTP outbound + TLS ile temsil edilir.
             else -> scheme
         }
         val out = JSONObject().put("type", type).put("tag", tag)

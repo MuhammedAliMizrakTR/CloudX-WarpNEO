@@ -301,6 +301,12 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(message = "Proxy testleri bitince VPN'yi başlat") }
             return
         }
+        val selected = _ui.value.selectedProxy
+        if (selected != null && !selected.selectable) {
+            _ui.update { it.copy(message = "Seçili proxy artık kullanılamıyor: " +
+                selected.healthDetail.ifBlank { "başka bir proxy seç" }) }
+            return
+        }
         viewModelScope.launch {
             try { VpnController.start(getApplication()) }
             catch (e: Exception) { VpnRuntime.report(VpnState.ERROR, e.message.orEmpty()) }

@@ -75,6 +75,17 @@ class SingBoxConfigTest {
     }
 
     @Test
+    fun httpsProxyUsesHttpOutboundWithTls() {
+        val proxy = ProxyEntry(scheme = "https", name = "https", host = "192.0.2.6",
+            port = 8443, uuid = "user", password = "pass")
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals("http", outbound.getString("type"))
+        assertTrue(outbound.getJSONObject("tls").getBoolean("enabled"))
+        assertEquals("user", outbound.getString("username"))
+        assertEquals("pass", outbound.getString("password"))
+    }
+
+    @Test
     fun hysteriaV1UsesAuthStringAndPlainObfs() {
         val proxy = ProxyEntry(scheme = "hysteria", name = "hy1", host = "192.0.2.4",
             port = 443, password = "secret", params = mapOf("obfs" to "obfs-value"))

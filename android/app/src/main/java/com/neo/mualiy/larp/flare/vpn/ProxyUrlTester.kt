@@ -32,7 +32,6 @@ object ProxyUrlTester {
     const val URL_TEST_TARGET = "http://www.gstatic.com/generate_204"
     private const val BATCH_SIZE = 128
     private const val CONNECT_TIMEOUT_MS = 1_200
-    private const val READ_TIMEOUT_MS = 1_800
 
     private data class UrlResult(val ok: Boolean, val ms: Double, val detail: String)
 
@@ -113,8 +112,10 @@ object ProxyUrlTester {
             server.startOrReloadService(config, OverrideOptions())
             coroutineScope {
                 batch.mapIndexed { index, entry -> async {
-                    val raw = async { SubParser.checkRaw(entry) }
-                    val url = async { requestUrl(ports[index]) }
+                    val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L)
+                        .toInt().coerceAtLeast(1)
+                    val raw = async { SubParser.checkRaw(entry, minOf(1_800, remainingMs)) }
+                    val url = async { requestUrl(ports[index], minOf(3_000, remainingMs)) }
                     raw.await()
                     val result = url.await()
                     entry.checkedAt = System.currentTimeMillis()
@@ -143,7 +144,7 @@ object ProxyUrlTester {
         }
     }
 
-    private fun requestUrl(port: Int): UrlResult {
+    private fun requestUrl(port: Int, timeoutMs: Int): UrlResult {
         val start = System.nanoTime()
         var connection: HttpURLConnection? = null
         return try {
@@ -151,9 +152,10 @@ object ProxyUrlTester {
                 Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))) as HttpURLConnection
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
+            val connectTimeout = minOf(CONNECT_TIMEOUT_MS, timeoutMs / 2).coerceAtLeast(1)
+            connection.connectTimeout = connectTimeout
+            connection.readTimeout = (timeoutMs - connectTimeout).coerceAtLeast(1)
+            connection.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
             connection.setRequestProperty("Connection", "close")
             val code = connection.responseCode
             val elapsed = (System.nanoTime() - start) / 1_000_000.0

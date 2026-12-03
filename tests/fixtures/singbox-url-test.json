@@ -55,6 +55,18 @@
         "enabled": true,
         "server_name": "example.com"
       }
+    },
+    {
+      "type": "http",
+      "tag": "test-out-https",
+      "server": "192.0.2.13",
+      "server_port": 8443,
+      "username": "fixture",
+      "password": "fixture",
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com"
+      }
     }
   ],
   "route": {

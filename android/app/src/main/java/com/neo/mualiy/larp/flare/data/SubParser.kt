@@ -18,7 +18,11 @@ import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 
@@ -88,6 +92,29 @@ object SubParser {
 
     private const val MAX_SUBSCRIPTION_BYTES = 8 * 1024 * 1024
 
+    // Android/Java DNS çözümlemesi kesilebilir değildir. Toplam iş akışının bir
+    // dakikayı aşmaması için yalnızca bu sınırlı havuzda çalıştırıp Future.get
+    // ile süreyi kesin olarak sınırlıyoruz.
+    private val dnsExecutor = Executors.newFixedThreadPool(32) { runnable ->
+        Thread(runnable, "flare-dns").apply { isDaemon = true }
+    }
+    private val ipv4Regex = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
+
+    private fun resolveHost(host: String, timeoutMs: Int): String? {
+        val value = host.trim().trim('[', ']')
+        if (value.isBlank()) return null
+        if (value.contains(':') || ipv4Regex.matches(value)) return value
+        if (timeoutMs <= 0) return null
+        val task = FutureTask(Callable { java.net.InetAddress.getByName(value).hostAddress })
+        return try {
+            dnsExecutor.execute(task)
+            task.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            task.cancel(true)
+            null
+        }
+    }
+
     suspend fun fetch(url: String, timeoutMs: Int = 12_000): String =
         withContext(Dispatchers.IO) {
             val conn = URL(normalizeUrl(url)).openConnection() as HttpURLConnection
@@ -95,7 +122,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -472,8 +499,12 @@ object SubParser {
         withContext(Dispatchers.IO) {
             val start = System.nanoTime()
             try {
+                val address = resolveHost(entry.host, minOf(timeoutMs, 1_200))
+                    ?: throw java.net.UnknownHostException(entry.host)
+                val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+                val connectTimeout = (timeoutMs - elapsedMs).coerceAtLeast(1L).toInt()
                 java.net.Socket().use { socket ->
-                    socket.connect(InetSocketAddress(entry.host, entry.port), timeoutMs)
+                    socket.connect(InetSocketAddress(address, entry.port), connectTimeout)
                 }
                 entry.alive = true
                 entry.rttMs = (System.nanoTime() - start) / 1_000_000.0
@@ -494,7 +525,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -511,7 +542,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
@@ -586,8 +617,7 @@ object SubParser {
                 val dnsGate = Semaphore(64)
                 targets.map { entry -> async(Dispatchers.IO) {
                     dnsGate.withPermit {
-                        val ip = runCatching { java.net.InetAddress.getByName(entry.host).hostAddress }
-                            .getOrNull().orEmpty()
+                        val ip = resolveHost(entry.host, minOf(1_500, timeoutMs)).orEmpty()
                         if (ip.isNotBlank()) resolved[entry] = ip
                     }
                 } }.awaitAll()
