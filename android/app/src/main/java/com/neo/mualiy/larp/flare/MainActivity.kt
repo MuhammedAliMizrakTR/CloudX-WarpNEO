@@ -654,7 +654,7 @@ private fun ProfilesScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("İmza ve güvenlik", fontWeight = FontWeight.Bold)
                 Text("Bu APK, CloudX Flare için ayrı oluşturulmuş bir release anahtarıyla imzalanır. Profil özel anahtarları yalnızca uygulamanın özel dizininde saklanır.")
-                Text("SHA-256: 50:0C:3D:A6:2E:97:BD:55:85:A4:30:35:00:21:3D:80:45:98:77:0B:60:82:CF:92:A8:BA:55:D4:08:91:32:2E",
+                Text("SHA-256: BE:4A:72:9A:14:21:C3:61:04:3D:CA:F6:0E:2F:55:D9:7D:BB:D6:E2:AA:96:7F:37:44:2B:FB:0E:49:9A:3A:0F",
                     style = MaterialTheme.typography.labelSmall)
             }
         }
