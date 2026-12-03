@@ -23,8 +23,8 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      MANIFEST_SHA: 675619814360130b13443ab35688ff26c61ae52d
-      EXPECTED_SHA256: 2727b178816ae1245b8852052aaa1eb93731e0924c8a249fcece87a3a46b0b18
+      MANIFEST_SHA: b2062ee685743fc1804f245a03b9e5b749dc983a
+      EXPECTED_SHA256: 262bc3f2d5d18fe90a3cf197635bf734e2a82dd328f5f79eabceb4bf9d888cf5
       EXPECTED_CERT_SHA256: 500c3da62e97bd5585a4303500213d804598770b6082cf92a8ba55d40891322e
     steps:
       - name: Checkout
@@ -103,7 +103,7 @@ jobs:
 
           Important: this release uses a new signing key. Uninstall the previous app before installing v0.1.6; Android will not allow an in-place update, and uninstalling clears local app data.
 
-          APK SHA-256: 2727b178816ae1245b8852052aaa1eb93731e0924c8a249fcece87a3a46b0b18
+          APK SHA-256: 262bc3f2d5d18fe90a3cf197635bf734e2a82dd328f5f79eabceb4bf9d888cf5
           Signing certificate SHA-256: 500c3da62e97bd5585a4303500213d804598770b6082cf92a8ba55d40891322e
           NOTES
 
