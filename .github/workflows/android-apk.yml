@@ -113,20 +113,18 @@ jobs:
         run: |
           if ! ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
             # Birim testi hata ayrıntılarını runner logunda görünür bırak.
-            find app/build/test-results/testDebugUnitTest -name '*.xml' -print -exec cat {} \; 2>/dev/null || true
-            grep -n -A 8 -B 2 -E 'FAILED|AssertionError|java\\.lang\\.|Caused by:' /tmp/gradle-build.log | tail -120 || true
             python3 - <<'PY' || true
-            import glob
             import html
             import re
             import xml.etree.ElementTree as ET
-            log = open("/tmp/gradle-build.log", errors="replace").read()
+            from pathlib import Path
+            log = Path("/tmp/gradle-build.log").read_text(errors="replace")
             matches = re.findall(r"(?m)^.*(?:FAILED|AssertionError|Caused by:).*$", log)
             if matches:
                 detail = "\n".join(matches[-20:]).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                 print("::error::GRADLE_TEST " + detail[:3500])
-            paths = glob.glob("app/build/**/*.xml", recursive=True)
-            print("::error::TEST_XML " + ",".join(paths[:20]))
+            paths = list(Path("app/build").glob("**/*.xml"))
+            print("::error::TEST_XML " + ",".join(str(p) for p in paths[:20]))
             for path in paths:
                 try:
                     root = ET.parse(path).getroot()
@@ -137,7 +135,8 @@ jobs:
                         message = failure.get("message") or failure.text or "test failure"
                         message = html.unescape(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                         print(f"::error::{case.get('classname')}.{case.get('name')}: {message[:3500]}")
-          PY
+            PY
+            echo '::error::TEST_DIAGNOSTICS_DONE'
             # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
             grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
               msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
