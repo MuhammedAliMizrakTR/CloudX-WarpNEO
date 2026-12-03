@@ -29,10 +29,7 @@ class ProxySelectionTest {
     @Test
     fun latestMatchDoesNotUseADifferentEndpoint() {
         val selected = proxy()
-        val other = selected.copy().apply {
-            host = "other.example"
-            health = ProxyHealth.UNHEALTHY
-        }
+        val other = selected.copy(host = "other.example", health = ProxyHealth.UNHEALTHY)
 
         val current = selected.latestMatching(listOf(other))
 
