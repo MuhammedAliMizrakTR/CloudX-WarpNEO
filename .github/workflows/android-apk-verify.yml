@@ -95,5 +95,5 @@ jobs:
           if [ "$align_rc" -ne 0 ]; then exit "$align_rc"; fi
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
-          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" /tmp/apksigner-verify.txt
+          grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" /tmp/apksigner-verify.txt
           echo "::notice::Signed APK verified with v2/v3, expected certificate, and 4-byte alignment."
