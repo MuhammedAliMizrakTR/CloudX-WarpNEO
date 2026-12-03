@@ -402,7 +402,7 @@ private fun ProxiesScreen(
             FilledTonalButton(onClick = onRefresh, enabled = !ui.loadingProxies,
                 modifier = Modifier.weight(1f)) { Text("Yenile") }
             OutlinedButton(onClick = onTest, enabled = ui.proxies.isNotEmpty() && !ui.loadingProxies,
-                modifier = Modifier.weight(1f)) { Text("Bağlantı testi") }
+                modifier = Modifier.weight(1f)) { Text("TCP testi") }
         }
         if (ui.loadingProxies) {
             LinearWavyProgressIndicator(Modifier.fillMaxWidth())
@@ -418,8 +418,9 @@ private fun ProxiesScreen(
                 }
             }
         } else {
-            Text("${filtered.size} proxy · ${ui.proxies.count { it.health == ProxyHealth.HEALTHY }} sağlıklı · " +
-                "${ui.proxies.count { it.health == ProxyHealth.UNHEALTHY }} bağlanamıyor · en hızlılar üstte",
+            Text("${filtered.size} proxy · ${ui.proxies.count { it.health == ProxyHealth.HEALTHY }} TCP açık · " +
+                "${ui.proxies.count { it.health == ProxyHealth.UNHEALTHY }} kapalı · " +
+                "${ui.proxies.count { it.health == ProxyHealth.UNKNOWN }} test edilmemiş",
                 style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 8.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -466,14 +467,13 @@ private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, onClick: () -> Unit)
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(buildString {
                     append(when (proxy.health) {
-                        ProxyHealth.HEALTHY -> "✓ Bağlanabiliyor"
-                        ProxyHealth.UNHEALTHY -> "✕ Bağlanamıyor"
+                        ProxyHealth.HEALTHY -> "✓ TCP açık"
+                        ProxyHealth.UNHEALTHY -> "✕ TCP kapalı"
                         ProxyHealth.UNSUPPORTED -> "WARP için uygun değil"
-                        ProxyHealth.CHECKING -> "Test ediliyor…"
+                        ProxyHealth.CHECKING -> "TCP test ediliyor…"
                         ProxyHealth.UNKNOWN -> "Test edilmemiş"
                     })
-                    if (proxy.rttMs > 0) append(" · ham ${proxy.rttMs.toInt()} ms")
-                    if (proxy.urlLatencyMs > 0) append(" · URL ${proxy.urlLatencyMs.toInt()} ms")
+                    if (proxy.rttMs > 0) append(" · TCP ${proxy.rttMs.toInt()} ms")
                     if (!proxy.udpCapable) append(" · TCP-only")
                     if (proxy.geoGuessed) append(" · IP konumu")
                 }, style = MaterialTheme.typography.labelSmall,
@@ -654,7 +654,7 @@ private fun ProfilesScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("İmza ve güvenlik", fontWeight = FontWeight.Bold)
                 Text("Bu APK, CloudX Flare için ayrı oluşturulmuş bir release anahtarıyla imzalanır. Profil özel anahtarları yalnızca uygulamanın özel dizininde saklanır.")
-                Text("SHA-256: A5:18:50:57:BC:BF:BA:4E:18:C1:34:E6:40:7F:96:F0:FA:9E:99:A8:99:5E:FB:38:39:32:67:AF:98:F4:42:49",
+                Text("SHA-256: 50:0C:3D:A6:2E:97:BD:55:85:A4:30:35:00:21:3D:80:45:98:77:0B:60:82:CF:92:A8:BA:55:D4:08:91:32:2E",
                     style = MaterialTheme.typography.labelSmall)
             }
         }

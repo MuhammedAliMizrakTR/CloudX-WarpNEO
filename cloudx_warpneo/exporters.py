@@ -140,7 +140,7 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
         "log": {"level": options.log_level, "timestamp": True},
         "dns": {
             "servers": [
-                {"type": "udp", "server": "1.1.1.1", "detour": "direct"},
+                {"type": "udp", "server": "1.1.1.1"},
                 *[{"type": "udp", "tag": "warp-dns" if i == 0 else "warp-dns-%d" % (i + 1),
                    "server": s, "detour": "warp-out"}
                   for i, s in enumerate(dns_servers)],
@@ -151,13 +151,11 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "type": "tun",
             "tag": "in",
             "interface_name": options.interface_name,
-            "inet4_address": "172.19.0.1/30",
-            "inet6_address": "fdfe:dcba:9876::1/126",
+            "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
             "mtu": 1500,
             "auto_route": True,
             "strict_route": False,
             "stack": "mixed",
-            "sniff": True,
         }],
         "endpoints": [warp_endpoint],
         "outbounds": outbounds,

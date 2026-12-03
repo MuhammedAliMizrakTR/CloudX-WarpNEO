@@ -72,9 +72,16 @@ class ExportTestCase(unittest.TestCase):
         warp_dns = next(server for server in config["dns"]["servers"]
                         if server.get("tag") == "warp-dns")
         self.assertEqual(warp_dns["detour"], "warp-out")
-        self.assertEqual(config["dns"]["servers"][0]["detour"], "direct")
+        self.assertNotIn("detour", config["dns"]["servers"][0])
         self.assertIn({"type": "direct", "tag": "direct"}, config["outbounds"])
-        self.assertEqual(config["inbounds"][0]["type"], "tun")
+        inbound = config["inbounds"][0]
+        self.assertEqual(inbound["type"], "tun")
+        self.assertEqual(inbound["address"],
+                         ["172.19.0.1/30", "fdfe:dcba:9876::1/126"])
+        self.assertNotIn("inet4_address", inbound)
+        self.assertNotIn("inet6_address", inbound)
+        self.assertNotIn("sniff", inbound)
+        self.assertEqual(config["route"]["rules"], [{"action": "sniff"}])
 
     def test_singbox_normalizes_bare_interface_addresses(self):
         self.record.profile.address_v4 = "172.16.0.2"

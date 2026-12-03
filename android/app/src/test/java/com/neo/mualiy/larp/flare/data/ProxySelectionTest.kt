@@ -17,12 +17,12 @@ class ProxySelectionTest {
         val selected = proxy()
         val retested = selected.copy().apply {
             health = ProxyHealth.UNHEALTHY
-            healthDetail = "URL testi başarısız"
+            healthDetail = "TCP bağlantısı başarısız"
         }
 
         val current = selected.latestMatching(listOf(retested))
 
-        assertEquals("URL testi başarısız", current.healthDetail)
+        assertEquals("TCP bağlantısı başarısız", current.healthDetail)
         assertFalse(current.selectable)
     }
 

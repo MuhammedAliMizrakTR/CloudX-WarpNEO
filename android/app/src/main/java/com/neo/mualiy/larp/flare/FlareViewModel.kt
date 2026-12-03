@@ -16,7 +16,7 @@ import com.neo.mualiy.larp.flare.data.VpnState
 import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.vpn.VpnController
 import com.neo.mualiy.larp.flare.vpn.VpnRuntime
-import com.neo.mualiy.larp.flare.vpn.ProxyUrlTester
+import com.neo.mualiy.larp.flare.vpn.ProxyTcpTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -214,24 +214,13 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                 val located = if (remainingMs > 3_000) withContext(Dispatchers.IO) {
                     SubParser.locateMissing(entries, timeoutMs = minOf(10_000, remainingMs / 3))
                 } else 0
-                _ui.update { it.copy(proxies = entries.toList(),
-                    progress = "Ham gecikme ve gerçek URL testleri…") }
-
-                val healthy = withContext(Dispatchers.IO) {
-                    ProxyUrlTester.test(getApplication(), entries, deadline) {
-                        _ui.update { state -> state.copy(proxies = entries.toList(),
-                            progress = "URL testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
-                    }
-                }
-                val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
-                val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
                 _ui.update { it.copy(proxies = entries.toList(), message =
-                    "${entries.size} proxy · $healthy sağlıklı · $unhealthy bağlanamıyor" +
+                    "${entries.size} proxy yüklendi" +
                     (if (located > 0) " · $located ülke IP'den çözüldü" else "") +
                     (if (failures.get() > 0) " · ${failures.get()} abonelik hatası" else "") +
-                    (if (unknown > 0) " · $unknown test edilmedi" else "")) }
+                    " · TCP testi için Proxy'ler sekmesindeki düğmeye dokun") }
             } catch (e: Exception) {
-                _ui.update { it.copy(message = "Abonelik/test işlemi başarısız: ${e.message ?: "ağ hatası"}") }
+                _ui.update { it.copy(message = "Abonelik işlemi başarısız: ${e.message ?: "ağ hatası"}") }
             } finally {
                 _ui.update { it.copy(loadingProxies = false, progress = "") }
             }
@@ -249,22 +238,24 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
         val entries = _ui.value.proxies.map { it.copy() }
         entries.forEach {
             it.health = ProxyHealth.UNKNOWN
-            it.healthDetail = ""; it.urlLatencyMs = 0.0
+            it.healthDetail = ""; it.urlLatencyMs = 0.0; it.rttMs = 0.0
         }
         _ui.update { it.copy(proxies = entries, loadingProxies = true,
-            progress = "Ham gecikme ve gerçek URL testleri…", message = "Proxy'ler test ediliyor…") }
+            progress = "TCP testi · 0 sağlıklı", message = "TCP testi çalışıyor…") }
         viewModelScope.launch {
             try {
                 val healthy = withContext(Dispatchers.IO) {
-                    ProxyUrlTester.test(getApplication(), entries,
-                        System.nanoTime() + 50_000_000_000L) {
+                    ProxyTcpTester.test(entries,
+                        System.nanoTime() + 45_000_000_000L) {
                         _ui.update { state -> state.copy(proxies = entries.toList(),
-                            progress = "URL testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
+                            progress = "TCP testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
                     }
                 }
                 val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
+                val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
                 _ui.update { it.copy(proxies = entries.toList(),
-                    message = "Test tamamlandı · $healthy sağlıklı · $unhealthy bağlanamıyor") }
+                    message = "TCP testi tamamlandı · $healthy açık · $unhealthy kapalı" +
+                        (if (unknown > 0) " · $unknown test edilmedi" else "")) }
             } catch (e: Exception) {
                 _ui.update { it.copy(message = "Proxy testi başarısız: ${e.message ?: "bilinmeyen hata"}") }
             } finally {
@@ -280,7 +271,7 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (proxy != null && proxy.health == ProxyHealth.UNHEALTHY) {
-            _ui.update { it.copy(message = "Bu proxy bağlanamıyor: ${proxy.healthDetail.ifBlank { "URL testi başarısız" }}") }
+            _ui.update { it.copy(message = "Bu proxy'nin TCP testi başarısız; lütfen başka bir proxy seç") }
             return
         }
         if (proxy != null && !proxy.selectable) {
@@ -298,21 +289,15 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
 
     fun connect() {
         if (_ui.value.loadingProxies) {
-            _ui.update { it.copy(message = "Proxy testleri bitince VPN'yi başlat") }
+            _ui.update { it.copy(message = "Proxy listesi hazır olunca VPN'yi başlat") }
             return
         }
         val selected = _ui.value.selectedProxy?.latestMatching(_ui.value.proxies)
-        val fallbackToWarp = selected != null && !selected.selectable
+        if (selected != null && !selected.selectable) {
+            _ui.update { it.copy(message = "Seçili proxy kullanılamıyor; lütfen başka bir proxy seç") }
+            return
+        }
         viewModelScope.launch {
-            if (fallbackToWarp) {
-                val detail = selected?.healthDetail?.takeIf { it.isNotBlank() }
-                    ?.let { ": $it" }.orEmpty()
-                withContext(Dispatchers.IO) { SubscriptionStore.selectProxy(null) }
-                VpnController.selectProxy(null)
-                reload()
-                _ui.update { it.copy(message = "Seçili proxy kullanılamıyor$detail; " +
-                    "doğrudan WARP çıkışına geçildi") }
-            }
             try { VpnController.start(getApplication()) }
             catch (e: Exception) { VpnRuntime.report(VpnState.ERROR, e.message.orEmpty()) }
         }

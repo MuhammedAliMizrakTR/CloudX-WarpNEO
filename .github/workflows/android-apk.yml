@@ -83,9 +83,8 @@ jobs:
             git clone --depth 1 --branch "$SING_BOX_VERSION" \
               https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
             cd "$RUNNER_TEMP/sing-box"
-            # Üretilen endpoint ve URL-test şemalarını resmi sing-box v1.14.7 ile doğrula.
+            # Üretilen endpoint şemasını resmi sing-box v1.14.7 ile doğrula.
             go run ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
-            go run ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-url-test.json"
             go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
             go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
             # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
@@ -133,15 +132,15 @@ jobs:
           APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK"
           mkdir -p android/dist
-          cp "$APK" "android/dist/CloudX-Flare-v0.1.6-unsigned.apk"
-          (cd android/dist && sha256sum CloudX-Flare-v0.1.6-unsigned.apk > SHA256SUMS)
+          cp "$APK" "android/dist/CloudX-Flare-v0.1.7-unsigned.apk"
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.7-unsigned.apk > SHA256SUMS)
 
       - name: Upload APK for local signing
         uses: actions/upload-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: |
-            android/dist/CloudX-Flare-v0.1.6-unsigned.apk
+            android/dist/CloudX-Flare-v0.1.7-unsigned.apk
             android/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

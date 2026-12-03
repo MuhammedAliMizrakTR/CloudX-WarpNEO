@@ -14,11 +14,11 @@ No-root Android uygulaması: **WARP/WireGuard çıkışı + ücretsiz subscripti
 
 1. **WARP** sekmesinden *Yeni WARP profili oluştur* seçeneğiyle hesapsız Cloudflare consumer kaydı yapın.
 2. **Abonelikler** sekmesinden önerilen ücretsiz GitHub kaynaklarından birini ekleyin.
-3. **Proxy'ler** sekmesinde ülke/bayrak ve sağlık filtrelerini kullanın. Yenileme; abonelikleri paralel indirir, ülkeleri toplu IP sorgularıyla çözer, ham TCP gecikmesini ve gerçek HTTP URL erişimini test eder.
-4. Sağlıklı proxy'ler URL gecikmesine göre en üstte sıralanır. Bağlanamayanlar kırmızı gösterilir, varsayılan olarak gizlenir ve seçilemez. İstediğinizde *Bağlanamayanları gizle* anahtarını kapatarak bunları listenin altında inceleyebilirsiniz.
+3. **Proxy'ler** sekmesinde ülke/bayrak ve sağlık filtrelerini kullanın. **Yenile** yalnızca abonelikleri indirir ve ülkeleri çözer; otomatik ağ testi yapmaz.
+4. İstediğinizde **TCP testi** düğmesine dokunun. Test, NekoBox/Mihomo'daki gibi yalnızca proxy sunucusunun TCP portuna bağlantı kurar; HTTP URL isteği veya sing-box test servisi başlatmaz. Başarılı proxy'ler TCP gecikmesine göre sıralanır. Başarısız proxy'ler kırmızı gösterilir ve seçilemez; kullanıcıdan başka bir proxy seçmesi istenir.
 5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
 
-İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. URL testi Mihomo/MikuBox'ta yaygın kullanılan `http://www.gstatic.com/generate_204` hedefine yapılır. Akış 55 saniyelik toplam bütçeyle çalışır; ağ yavaşsa test edilemeyen kayıtlar *test edilmemiş* olarak işaretlenir.
+İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. TCP testi 64 eşzamanlı bağlantı ve en fazla 2,5 saniyelik port bağlantısı süresiyle çalışır; toplam test bütçesi 45 saniyedir.
 
 ## Mimari
 
@@ -45,7 +45,7 @@ Gereksinimler: JDK 17, Go 1.26+, Android SDK 37.1 (`platforms;android-37.1`), Bu
 `.github/workflows/android-apk.yml` tüm adımları çalıştırır:
 
 1. `SagerNet/sing-box` v1.14.7 kaynağını klonlar.
-2. Endpoint ve URL-test fixture'larını resmi `sing-box check` ile doğrular.
+2. Endpoint fixture'ını resmi `sing-box check` ile doğrular.
 3. SagerNet gomobile ile `android/app/libs/libbox.aar` üretir.
 4. Gradle wrapper ile `testDebugUnitTest assembleRelease` çalıştırır.
 5. APK'yı artifact olarak yükler.
@@ -59,9 +59,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.6.apk \
+  --out dist/CloudX-Flare-v0.1.7.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.6.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.7.apk
 ```
 
 ## İmza
@@ -69,7 +69,7 @@ apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.6.apk
 Bu uygulama için ayrı bir RSA 4096 release anahtarı oluşturulmuştur. Sertifika SHA-256:
 
 ```text
-A5:18:50:57:BC:BF:BA:4E:18:C1:34:E6:40:7F:96:F0:FA:9E:99:A8:99:5E:FB:38:39:32:67:AF:98:F4:42:49
+50:0C:3D:A6:2E:97:BD:55:85:A4:30:35:00:21:3D:80:45:98:77:0B:60:82:CF:92:A8:BA:55:D4:08:91:32:2E
 ```
 
 Anahtar ve parola dosyaları `android/secrets/` altında tutulur ve `.gitignore` ile dışlanır. Bir sonraki sürümde aynı imzayı korumak için bu anahtarı güvenli bir yerde yedekleyin.

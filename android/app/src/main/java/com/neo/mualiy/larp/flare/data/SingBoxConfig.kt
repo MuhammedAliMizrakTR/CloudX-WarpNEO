@@ -13,8 +13,9 @@ object SingBoxConfig {
         root.put("dns", JSONObject().apply {
             put("servers", JSONArray().apply {
                 // Yalnızca WARP/proxy uç noktalarını çözen fiziksel ağ DNS'i.
+                // sing-box 1.14+, boş direct outbound'a verilen DNS detour'unu reddeder.
                 put(JSONObject().put("tag", "bootstrap").put("type", "udp")
-                    .put("server", "1.1.1.1").put("detour", "direct"))
+                    .put("server", "1.1.1.1"))
                 // Kullanıcı trafiğinin DNS'i WARP içinden gider.
                 put(JSONObject().put("tag", "warp-dns").put("type", "udp")
                     .put("server", "1.1.1.1").put("detour", "warp-out"))
@@ -180,26 +181,4 @@ object SingBoxConfig {
         return out
     }
 
-    /** Gerçek URL testleri için yalnızca loopback dinleyen tek kullanımlık bir toplu test yapılandırması. */
-    fun buildUrlTestConfig(entries: List<ProxyEntry>, ports: List<Int>): String {
-        require(ports.size == entries.size)
-        val root = JSONObject()
-        root.put("log", JSONObject().put("level", "error"))
-        root.put("dns", JSONObject().put("servers", JSONArray().put(
-            JSONObject().put("type", "udp").put("server", "1.1.1.1"))))
-        val inbounds = JSONArray()
-        val outbounds = JSONArray().put(JSONObject().put("type", "direct").put("tag", "direct"))
-        val rules = JSONArray()
-        entries.forEachIndexed { index, entry ->
-            val port = ports[index]
-            inbounds.put(JSONObject().put("type", "mixed").put("tag", "test-in-$index")
-                .put("listen", "127.0.0.1").put("listen_port", port))
-            outbounds.put(proxyOutbound(entry, "test-out-$index"))
-            rules.put(JSONObject().put("inbound", JSONArray().put("test-in-$index"))
-                .put("outbound", "test-out-$index"))
-        }
-        root.put("inbounds", inbounds); root.put("outbounds", outbounds)
-        root.put("route", JSONObject().put("rules", rules).put("final", "direct"))
-        return root.toString()
-    }
 }

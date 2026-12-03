@@ -123,7 +123,7 @@ data class ProxyEntry(
         }
 
     val latencyMs: Double
-        get() = if (urlLatencyMs > 0) urlLatencyMs else rttMs
+        get() = rttMs
 
     val label: String
         get() {

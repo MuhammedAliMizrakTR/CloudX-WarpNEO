@@ -48,28 +48,11 @@ class SingBoxConfigTest {
         val endpoint = config.getJSONArray("endpoints").getJSONObject(0)
         assertEquals("exit-proxy", endpoint.getString("detour"))
         val dns = config.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
-        assertEquals("direct", dns.getString("detour"))
+        assertEquals("bootstrap", dns.getString("tag"))
+        assertFalse("empty direct DNS detour must not be emitted", dns.has("detour"))
         val outbounds = config.getJSONArray("outbounds")
         val tags = (0 until outbounds.length()).map { outbounds.getJSONObject(it).getString("tag") }
         assertTrue(tags.containsAll(listOf("direct", "exit-proxy")))
-    }
-
-    @Test
-    fun urlTestConfigIsLoopbackOnlyAndRoutesEachInbound() {
-        val first = ProxyEntry(scheme = "socks5", name = "one", host = "192.0.2.1", port = 1080)
-        val second = ProxyEntry(scheme = "ss", name = "two", host = "192.0.2.2", port = 8388,
-            method = "aes-256-gcm", password = "test")
-        val config = JSONObject(SingBoxConfig.buildUrlTestConfig(listOf(first, second), listOf(19001, 19002)))
-        val inbounds = config.getJSONArray("inbounds")
-        assertEquals(2, inbounds.length())
-        for (i in 0 until inbounds.length()) {
-            val inbound = inbounds.getJSONObject(i)
-            assertEquals("127.0.0.1", inbound.getString("listen"))
-            assertEquals(19001 + i, inbound.getInt("listen_port"))
-        }
-        val rules = config.getJSONObject("route").getJSONArray("rules")
-        assertEquals("test-out-1", rules.getJSONObject(1).getString("outbound"))
-        assertFalse(config.toString().contains("\"listen\":\"0.0.0.0\""))
     }
 
     @Test
@@ -128,7 +111,7 @@ class SingBoxConfigTest {
     }
 
     @Test
-    fun realityOptionsAreIncludedInUrlTestOutbound() {
+    fun realityOptionsAreIncludedInProxyOutbound() {
         val proxy = ProxyEntry(
             scheme = "vless", name = "reality", host = "192.0.2.3", port = 443,
             uuid = "11111111-1111-1111-1111-111111111111",
