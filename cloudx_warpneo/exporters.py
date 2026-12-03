@@ -3,7 +3,7 @@
 Uretilen formatlar
 ------------------
 * ``wg``      : wg-quick / WireGuard uygulamalari icin ``.conf``
-* ``singbox`` : sing-box (1.8+) JSON - orta-vekil zinciri destekler
+* ``singbox`` : sing-box (1.14+) JSON - WireGuard endpoint ve orta-vekil zinciri
 * ``xray``    : Xray-core (1.8+) JSON - wireguard outbound + dialerProxy
 * ``clash``   : Clash.Meta YAML - wireguard proxy + dialer-proxy
 * ``json``    : ham profil verisi (makine okunur)
@@ -92,16 +92,23 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
     dns_servers = [s.strip() for s in profile.dns.split(",") if s.strip()] \
         or ["1.1.1.1", "1.0.0.1"]
 
-    outbounds: List[Dict[str, Any]] = [{
+    endpoint_host, endpoint_port = profile.endpoint_parts()
+    warp_endpoint: Dict[str, Any] = {
         "type": "wireguard",
-        "tag": "warp",
-        "server": profile.endpoint_host,
-        "server_port": int(profile.endpoint_port),
-        "local_address": profile.addresses(),
+        "tag": "warp-out",
+        "address": profile.addresses(),
         "private_key": profile.private_key,
-        "peer_public_key": profile.peer_public_key,
         "mtu": int(profile.mtu),
-    }]
+        "peers": [{
+            "address": endpoint_host,
+            "port": int(endpoint_port),
+            "public_key": profile.peer_public_key,
+            "allowed_ips": ["0.0.0.0/0", "::/0"],
+            "persistent_keepalive_interval": int(profile.keepalive),
+            "reserved": [0, 0, 0],
+        }],
+    }
+    outbounds: List[Dict[str, Any]] = []
 
     if options.sub_proxy is not None:
         # Abonelik proxy'si (vless/vmess/trojan/ss/hysteria2/tuic/socks5)
@@ -111,7 +118,7 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             raise ValueError("bu proxy turu sing-box zincirinde "
                              "desteklenmiyor: %s" % options.sub_proxy.scheme)
         outbounds.append(sub_outbound)
-        outbounds[0]["detour"] = "exit-proxy"
+        warp_endpoint["detour"] = "exit-proxy"
     elif options.via_proxy:
         from .api import parse_proxy
         proxy = parse_proxy(options.via_proxy)
@@ -127,12 +134,12 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "password": proxy["password"] or None,
             "udp_over_tcp": False,
         })
-        outbounds[0]["detour"] = "exit-proxy"
+        warp_endpoint["detour"] = "exit-proxy"
 
     config: Dict[str, Any] = {
         "log": {"level": options.log_level, "timestamp": True},
         "dns": {
-            "servers": [{"type": "udp", "server": s, "detour": "warp"}
+            "servers": [{"type": "udp", "server": s, "detour": "warp-out"}
                         for s in dns_servers],
         },
         "inbounds": [{
@@ -147,10 +154,11 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "stack": "mixed",
             "sniff": True,
         }],
+        "endpoints": [warp_endpoint],
         "outbounds": outbounds,
         "route": {
             "rules": [{"action": "sniff"}],
-            "final": "warp",
+            "final": "warp-out",
         },
     }
     if options.exit_country:

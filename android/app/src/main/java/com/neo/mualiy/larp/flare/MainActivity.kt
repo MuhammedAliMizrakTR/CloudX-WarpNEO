@@ -88,6 +88,7 @@ import com.neo.mualiy.larp.flare.data.ProxyEntry
 import com.neo.mualiy.larp.flare.data.SubParser
 import com.neo.mualiy.larp.flare.data.VpnState
 import com.neo.mualiy.larp.flare.data.WarpProfile
+import com.neo.mualiy.larp.flare.data.normalizeCountryCode
 import com.neo.mualiy.larp.flare.ui.FlareTheme
 import kotlinx.coroutines.delay
 import java.text.DateFormat
@@ -298,7 +299,7 @@ private fun HomeScreen(
         Card(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(profile?.name ?: "Henüz profil yok", style = MaterialTheme.typography.titleLarge)
-                Text(profile?.let { "${it.endpointHost}:${it.endpointPort} · ${it.addressV4}" }
+                Text(profile?.let { "${it.endpoint()} · ${it.addressV4}" }
                     ?: "Hesap, kart veya API token gerektirmez.",
                     style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = { onNavigate(Tab.PROFILES) }) { Text("Profili yönet") }
@@ -341,14 +342,15 @@ private fun ProxiesScreen(
     var country by rememberSaveable { mutableStateOf("") }
     var udpOnly by rememberSaveable { mutableStateOf(true) }
     val countries = remember(ui.proxies) {
-        ui.proxies.map { it.country.ifBlank { "?" } }.distinct().sorted()
+        ui.proxies.map { normalizeCountryCode(it.country).ifBlank { "?" } }.distinct().sorted()
     }
     val filtered = ui.proxies.filter {
-        (country.isBlank() || it.country.ifBlank { "?" } == country) &&
+        (country.isBlank() || normalizeCountryCode(it.country).ifBlank { "?" } == country) &&
         (!udpOnly || it.udpCapable) &&
-        (query.isBlank() || "${it.name} ${it.host} ${it.country}".contains(query, true))
+        (query.isBlank() || "${it.name} ${it.host} ${countryName(it.country)}".contains(query, true))
     }.sortedWith(compareByDescending<ProxyEntry> { it.udpCapable }
-        .thenBy { it.country.ifBlank { "ZZ" } }.thenBy { if (it.alive == false) 1 else 0 })
+        .thenBy { normalizeCountryCode(it.country).ifBlank { "ZZ" } }
+        .thenBy { if (it.alive == false) 1 else 0 })
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         OutlinedTextField(value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -568,7 +570,7 @@ private fun ProfilesScreen(
                         Text(profile.name, Modifier.weight(1f).padding(start = 8.dp),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    Text("${profile.endpointHost}:${profile.endpointPort}", style = MaterialTheme.typography.bodyMedium)
+                    Text(profile.endpoint(), style = MaterialTheme.typography.bodyMedium)
                     Text("${profile.addressV4} · ${profile.addressV6}",
                         style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -609,11 +611,15 @@ private fun ProfilesScreen(
 }
 
 private fun flag(code: String): String {
-    if (code.length != 2 || !code.all { it in 'A'..'Z' }) return "🌐"
-    return String(Character.toChars(0x1F1E6 + (code[0] - 'A'))) +
-        String(Character.toChars(0x1F16 + (code[1] - 'A')))
+    val normalized = normalizeCountryCode(code)
+    if (normalized.length != 2) return "🌐"
+    val base = 0x1F1E6
+    return String(Character.toChars(base + (normalized[0] - 'A'))) +
+        String(Character.toChars(base + (normalized[1] - 'A')))
 }
 
-private fun countryName(code: String): String =
-    if (code.isBlank() || code == "?") "Ülke bilinmiyor"
-    else Locale("", code).getDisplayCountry(Locale("tr")).ifBlank { code }
+private fun countryName(code: String): String {
+    val normalized = normalizeCountryCode(code)
+    if (normalized.isBlank()) return "Ülke bilinmiyor"
+    return Locale("", normalized).getDisplayCountry(Locale("tr")).ifBlank { normalized }
+}

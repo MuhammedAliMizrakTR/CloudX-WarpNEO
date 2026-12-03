@@ -57,9 +57,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.0.apk \
+  --out dist/CloudX-Flare-v0.1.1.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.0.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.1.apk
 ```
 
 ## İmza

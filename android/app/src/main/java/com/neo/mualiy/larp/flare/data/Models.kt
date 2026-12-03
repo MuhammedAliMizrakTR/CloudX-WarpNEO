@@ -1,6 +1,12 @@
 package com.neo.mualiy.larp.flare.data
 
 import org.json.JSONObject
+import java.util.Locale
+
+fun normalizeCountryCode(code: String): String {
+    val normalized = code.uppercase(Locale.ROOT).filter { it in 'A'..'Z' }
+    return if (normalized.length == 2 && normalized in Locale.getISOCountries()) normalized else ""
+}
 
 data class WarpProfile(
     val id: String,
@@ -16,7 +22,11 @@ data class WarpProfile(
     val license: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 ) {
-    fun endpoint(): String = "$endpointHost:$endpointPort"
+    fun endpoint(): String {
+        val parsed = EndpointParser.parse(endpointHost, endpointPort)
+        return if (parsed.host.contains(':')) "[${parsed.host}]:${parsed.port}"
+        else "${parsed.host}:${parsed.port}"
+    }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("private_key", privateKey)

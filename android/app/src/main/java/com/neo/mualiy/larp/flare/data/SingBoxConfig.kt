@@ -7,6 +7,7 @@ import org.json.JSONObject
 object SingBoxConfig {
 
     fun build(profile: WarpProfile, proxy: ProxyEntry? = null): String {
+        val endpoint = EndpointParser.parse(profile.endpointHost, profile.endpointPort)
         val root = JSONObject()
         root.put("log", JSONObject().put("level", "info").put("timestamp", true))
         root.put("dns", JSONObject().apply {
@@ -16,10 +17,10 @@ object SingBoxConfig {
                     .put("server", "1.1.1.1").put("detour", "direct"))
                 // Kullanıcı trafiğinin DNS'i WARP içinden gider.
                 put(JSONObject().put("tag", "warp-dns").put("type", "udp")
-                    .put("server", "1.1.1.1").put("detour", "warp"))
+                    .put("server", "1.1.1.1").put("detour", "warp-out"))
             })
             put("rules", JSONArray().apply {
-                put(JSONObject().put("domain", JSONArray().put(profile.endpointHost))
+                put(JSONObject().put("domain", JSONArray().put(endpoint.host))
                     .put("server", "bootstrap"))
                 proxy?.host?.takeIf { it.isNotBlank() }?.let {
                     put(JSONObject().put("domain", JSONArray().put(it)).put("server", "bootstrap"))
@@ -35,20 +36,27 @@ object SingBoxConfig {
             put("stack", "mixed"); put("sniff", true)
         }))
 
-        val outbounds = JSONArray()
-        outbounds.put(JSONObject().apply {
-            put("type", "wireguard"); put("tag", "warp")
-            put("server", profile.endpointHost); put("server_port", profile.endpointPort)
-            put("local_address", JSONArray().put(profile.addressV4).put(profile.addressV6))
-            put("private_key", profile.privateKey); put("peer_public_key", profile.peerPublicKey)
-            put("mtu", 1280)
+        val warpEndpoint = JSONObject().apply {
+            put("type", "wireguard"); put("tag", "warp-out")
+            put("address", JSONArray().put(profile.addressV4).put(profile.addressV6))
+            put("private_key", profile.privateKey); put("mtu", 1280)
+            put("peers", JSONArray().put(JSONObject().apply {
+                put("address", endpoint.host); put("port", endpoint.port)
+                put("public_key", profile.peerPublicKey)
+                put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
+                put("persistent_keepalive_interval", 25)
+                put("reserved", JSONArray().put(0).put(0).put(0))
+            }))
             if (proxy != null) put("detour", "exit-proxy")
-        })
+        }
+        root.put("endpoints", JSONArray().put(warpEndpoint))
+
+        val outbounds = JSONArray()
         proxy?.let { outbounds.put(proxyOutbound(it)) }
         root.put("outbounds", outbounds)
         root.put("route", JSONObject().apply {
             put("rules", JSONArray().put(JSONObject().put("action", "sniff")))
-            put("final", "warp")
+            put("final", "warp-out")
         })
         return root.toString(2)
     }

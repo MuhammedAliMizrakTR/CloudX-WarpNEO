@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -14,6 +16,8 @@ import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 
@@ -176,17 +180,21 @@ object SubParser {
         val text = name
         // Bayrak emojisi: iki regional indicator (U+1F1E6..U+1F1FF)
         var i = 0
-        while (i + 1 < text.length) {
-            val a = text[i].code
-            val b = text[i + 1].code
-            if (a in FLAG_OFFSET..(FLAG_OFFSET + 25) &&
-                b in FLAG_OFFSET..(FLAG_OFFSET + 25)) {
-                val code = ((a - FLAG_OFFSET) shl 8 or (b - FLAG_OFFSET)) + 65
-                return code.toChar().toString() + ((code shr 8) + 65).toChar()
+        while (i < text.length) {
+            val first = text.codePointAt(i)
+            val firstLength = Character.charCount(first)
+            if (first in FLAG_OFFSET..(FLAG_OFFSET + 25) && i + firstLength < text.length) {
+                val second = text.codePointAt(i + firstLength)
+                if (second in FLAG_OFFSET..(FLAG_OFFSET + 25)) {
+                    val firstLetter = (first - FLAG_OFFSET) + 'A'.code
+                    val secondLetter = (second - FLAG_OFFSET) + 'A'.code
+                    val country = String(charArrayOf(firstLetter.toChar(), secondLetter.toChar()))
+                    return normalizeCountryCode(country)
+                }
             }
-            i++
+            i += firstLength
         }
-        val upper = text.uppercase()
+        val upper = text.uppercase(Locale.ROOT)
         val patterns = listOf(
             Regex("\\b([A-Z]{2})\\s*[-_|]\\s*\\d+"),
             Regex("[|\\[(]\\s*([A-Z]{2})\\s*[|\\])]"),
@@ -195,15 +203,15 @@ object SubParser {
         for (pattern in patterns) {
             val m = pattern.find(upper) ?: continue
             val code = m.groupValues[1]
-            if (code in KNOWN_CODES) return code
+            if (code in KNOWN_CODES) return normalizeCountryCode(code)
         }
-        for ((word, code) in COUNTRY_EN) if (word.length > 4 && word in upper) return code
-        for ((word, code) in COUNTRY_TR) if (word.length > 4 && word in upper) return code
+        for ((word, code) in COUNTRY_EN) if (word.length > 4 && word in upper) return normalizeCountryCode(code)
+        for ((word, code) in COUNTRY_TR) if (word.length > 4 && word in upper) return normalizeCountryCode(code)
         val zh = LinkedHashMap<String, String>()
         COUNTRY_ZH_ALIAS.forEach { (k, v) -> zh[k] = v }
         COUNTRY_ZH.forEach { (k, v) -> zh.putIfAbsent(k, v) }
-        return zh.entries.sortedByDescending { it.key.length }
-            .firstOrNull { it.key in text }?.value.orEmpty()
+        return normalizeCountryCode(zh.entries.sortedByDescending { it.key.length }
+            .firstOrNull { it.key in text }?.value.orEmpty())
     }
 
     private val KNOWN_CODES: Set<String> = (
@@ -418,30 +426,59 @@ object SubParser {
             entry
         }
 
-    private fun geoIp(ip: String, timeoutMs: Int): String = try {
-        val conn = URL("http://ip-api.com/json/$ip?fields=countryCode")
-            .openConnection() as HttpURLConnection
-        conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
-        conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1")
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-        JSONObject(text).optString("countryCode").uppercase()
-    } catch (_: Exception) { "" }
+    private fun httpText(url: String, timeoutMs: Int): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        return try {
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.1")
+            conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
+            if (conn.responseCode !in 200..299) "" else
+                conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-    suspend fun locateMissing(entries: List<ProxyEntry>, limit: Int = 40): Int =
+    private fun geoIp(ip: String, timeoutMs: Int): String {
+        val providers: List<Pair<String, (String) -> String>> = listOf(
+            "https://ipwho.is/$ip?fields=country_code" to
+                { text -> JSONObject(text).optString("country_code") },
+            "https://ipapi.co/$ip/country/" to
+                { text -> text.trim() },
+            "http://ip-api.com/json/$ip?fields=countryCode" to
+                { text -> JSONObject(text).optString("countryCode") },
+        )
+        for ((url, parse) in providers) {
+            val code = runCatching { parse(httpText(url, timeoutMs)) }.getOrDefault("")
+            val normalized = normalizeCountryCode(code)
+            if (normalized.isNotBlank()) return normalized
+        }
+        return ""
+    }
+
+    suspend fun locateMissing(entries: List<ProxyEntry>, limit: Int = Int.MAX_VALUE): Int =
         coroutineScope {
-            val targets = entries.filter { it.country.isBlank() }.take(limit)
-            targets.map { e ->
+            val targets = entries.filter { normalizeCountryCode(it.country).isBlank() }
+                .take(limit.coerceAtLeast(0))
+            val gate = Semaphore(12)
+            val cache = ConcurrentHashMap<String, String>()
+            targets.map { entry ->
                 async(Dispatchers.IO) {
-                    val ip = try {
-                        java.net.InetAddress.getByName(e.host).hostAddress ?: ""
-                    } catch (_: Exception) { "" }
-                    if (ip.isBlank()) "" else geoIp(ip, 6_000)
+                    gate.withPermit {
+                        val ip = try {
+                            java.net.InetAddress.getByName(entry.host).hostAddress.orEmpty()
+                        } catch (_: Exception) { "" }
+                        if (ip.isBlank()) "" else cache[ip] ?: geoIp(ip, 6_000).also { code ->
+                            if (code.isNotBlank()) cache[ip] = code
+                        }
+                    }
                 }
-            }.awaitAll().forEachIndexed { idx, code ->
+            }.awaitAll().forEachIndexed { index, code ->
                 if (code.isNotBlank()) {
-                    targets[idx].country = code
-                    targets[idx].geoGuessed = true
+                    targets[index].country = code
+                    targets[index].geoGuessed = true
                 }
             }
             targets.count { it.geoGuessed }

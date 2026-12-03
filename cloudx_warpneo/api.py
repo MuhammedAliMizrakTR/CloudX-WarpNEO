@@ -33,7 +33,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from .wireguard import WARP_PEER_PUBLIC_KEY, valid_public_key
+from .wireguard import WARP_PEER_PUBLIC_KEY, parse_endpoint, valid_public_key
 
 # --- API sabitleri ----------------------------------------------------------
 API_HOST = "api.cloudflareclient.com"
@@ -149,7 +149,7 @@ class Endpoint:
     def primary(self) -> Tuple[str, int]:
         host = self.host or self.v4 or self.v6 or "162.159.192.1"
         port = (self.ports or [2408])[0]
-        return host, port
+        return parse_endpoint(host, port)
 
 
 @dataclass

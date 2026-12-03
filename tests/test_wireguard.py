@@ -16,6 +16,7 @@ from cloudx_warpneo.wireguard import (
     build_handshake_initiation,
     clamp_private_key,
     new_private_key,
+    parse_endpoint,
     parse_wg_message,
     parse_wgquick,
     public_key,
@@ -96,7 +97,15 @@ class TestProfile(unittest.TestCase):
     def test_ipv6_endpoint(self):
         profile = self._profile()
         profile.endpoint_host = "2606:4700:d0::a29f:17"
-        self.assertEqual(profile.endpoint(), "2606:4700:d0::a29f:17:2408")
+        self.assertEqual(profile.endpoint(), "[2606:4700:d0::a29f:17]:2408")
+
+    def test_cloudflare_endpoint_port_suffix(self):
+        self.assertEqual(parse_endpoint("162.159.192.2:0:2408"),
+                         ("162.159.192.2", 2408))
+        self.assertEqual(parse_endpoint("162.159.192.2:0", 2408),
+                         ("162.159.192.2", 2408))
+        self.assertEqual(parse_endpoint("[2606:4700:d0::a29f:17]:2408"),
+                         ("2606:4700:d0::a29f:17", 2408))
 
     def test_dict_roundtrip(self):
         profile = self._profile()

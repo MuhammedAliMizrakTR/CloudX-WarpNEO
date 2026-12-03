@@ -55,15 +55,21 @@ class ExportTestCase(unittest.TestCase):
     def test_singbox(self):
         text = export(self.record, "singbox", ExportOptions())
         config = json.loads(text)
-        warp = config["outbounds"][0]
+        warp = config["endpoints"][0]
+        peer = warp["peers"][0]
         self.assertEqual(warp["type"], "wireguard")
-        self.assertEqual(warp["server"], "162.159.192.1")
-        self.assertEqual(warp["server_port"], 2408)
+        self.assertEqual(warp["tag"], "warp-out")
+        self.assertEqual(peer["address"], "162.159.192.1")
+        self.assertEqual(peer["port"], 2408)
+        self.assertEqual(peer["public_key"], WARP_PEER_PUBLIC_KEY)
+        self.assertEqual(peer["allowed_ips"], ["0.0.0.0/0", "::/0"])
+        self.assertEqual(peer["reserved"], [0, 0, 0])
         self.assertEqual(warp["private_key"], self.record.profile.private_key)
-        self.assertEqual(warp["peer_public_key"], WARP_PEER_PUBLIC_KEY)
-        self.assertEqual(warp["local_address"],
+        self.assertEqual(warp["address"],
                          ["172.16.0.2/32", "2606:4700:110:aaaa::1/128"])
-        self.assertEqual(config["route"]["final"], "warp")
+        self.assertNotIn("server", warp)
+        self.assertEqual(config["route"]["final"], "warp-out")
+        self.assertEqual(config["dns"]["servers"][0]["detour"], "warp-out")
         self.assertEqual(config["inbounds"][0]["type"], "tun")
 
     def test_singbox_with_proxy_chain(self):
@@ -71,8 +77,8 @@ class ExportTestCase(unittest.TestCase):
                       ExportOptions(via_proxy="socks5://10.9.8.7:1080",
                                     exit_country="DE"))
         config = json.loads(text)
-        self.assertEqual(config["outbounds"][0]["detour"], "exit-proxy")
-        socks = config["outbounds"][1]
+        self.assertEqual(config["endpoints"][0]["detour"], "exit-proxy")
+        socks = config["outbounds"][0]
         self.assertEqual(socks["type"], "socks")
         self.assertEqual(socks["server"], "10.9.8.7")
         self.assertEqual(socks["server_port"], 1080)

@@ -168,7 +168,7 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                         }.awaitAll().flatten()
                     }.distinctBy { Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password }) }
                 }
-                val located = withContext(Dispatchers.IO) { SubParser.locateMissing(entries, 20) }
+                val located = withContext(Dispatchers.IO) { SubParser.locateMissing(entries) }
                 _ui.update { it.copy(proxies = entries, message =
                     "${entries.size} proxy yüklendi" + if (located > 0) " · $located ülke IP'den çözüldü" else "") }
                 reload()

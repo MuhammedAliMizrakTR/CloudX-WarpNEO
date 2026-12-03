@@ -73,6 +73,10 @@ object CloudflareApi {
                 val endpoint = peer.getJSONObject("endpoint")
                 val addresses = iface.getJSONObject("addresses")
                 val account = root.optJSONObject("account")
+                val endpointPort = endpoint.getJSONArray("ports").optInt(0, 2408)
+                val parsedEndpoint = EndpointParser.parse(
+                    endpoint.optString("v4", endpoint.optString("v6")), endpointPort,
+                )
                 val profile = WarpProfile(
                     id = root.optString("id", UUID.randomUUID().toString()),
                     name = "WARP-${UUID.randomUUID().toString().take(4).uppercase()}",
@@ -80,8 +84,8 @@ object CloudflareApi {
                     addressV4 = addresses.optString("v4"),
                     addressV6 = addresses.optString("v6"),
                     peerPublicKey = peer.optString("public_key"),
-                    endpointHost = endpoint.optString("v4", endpoint.optString("v6")),
-                    endpointPort = endpoint.getJSONArray("ports").optInt(0, 2408),
+                    endpointHost = parsedEndpoint.host,
+                    endpointPort = parsedEndpoint.port,
                     deviceId = root.optString("id"),
                     token = root.optString("token"),
                     license = account?.optString("license") ?: "",
