@@ -78,6 +78,7 @@ object SingBoxConfig {
         val scheme = e.scheme.lowercase()
         val type = when (scheme) {
             "socks5", "socks5h", "socks" -> "socks"
+            "ss" -> "shadowsocks"
             "hy2" -> "hysteria2"
             "https" -> "http" // sing-box HTTPS proxy'si HTTP outbound + TLS ile temsil edilir.
             else -> scheme

@@ -56,6 +56,18 @@ class SingBoxConfigTest {
     }
 
     @Test
+    fun shadowsocksUsesSingBoxOutboundType() {
+        val proxy = ProxyEntry(
+            scheme = "ss", name = "ss", host = "192.0.2.10", port = 8388,
+            method = "aes-256-gcm", password = "test",
+        )
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals("shadowsocks", outbound.getString("type"))
+        assertEquals("aes-256-gcm", outbound.getString("method"))
+        assertEquals("test", outbound.getString("password"))
+    }
+
+    @Test
     fun udpCapableMatchesSingBoxPacketSupport() {
         fun entry(scheme: String) = ProxyEntry(scheme = scheme, name = scheme,
             host = "192.0.2.1", port = 443)

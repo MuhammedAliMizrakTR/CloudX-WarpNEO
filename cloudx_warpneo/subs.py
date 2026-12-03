@@ -689,7 +689,11 @@ def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
     ws_path = entry.params.get("path") or "/"
     ws_host = entry.params.get("host") or sni
 
-    base: Dict[str, object] = {"type": scheme, "tag": tag,
+    outbound_type = {
+        "socks5": "socks", "socks5h": "socks", "socks": "socks",
+        "ss": "shadowsocks", "hy2": "hysteria2", "https": "http",
+    }.get(scheme, scheme)
+    base: Dict[str, object] = {"type": outbound_type, "tag": tag,
                                "server": entry.host, "server_port": entry.port}
 
     if scheme in ("socks5", "socks5h", "socks"):

@@ -75,7 +75,7 @@
       "tag": "direct"
     },
     {
-      "type": "ss",
+      "type": "shadowsocks",
       "tag": "exit-proxy",
       "server": "192.0.2.10",
       "server_port": 8388,
