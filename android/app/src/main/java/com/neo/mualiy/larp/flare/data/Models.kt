@@ -104,6 +104,15 @@ data class ProxyEntry(
         get() = udpCapable && health != ProxyHealth.UNHEALTHY &&
             health != ProxyHealth.UNSUPPORTED
 
+    /** Aynı çıkışın yeniden test edilmiş kopyasını bulur; health bilgisini tazeler. */
+    fun latestMatching(entries: List<ProxyEntry>): ProxyEntry =
+        entries.firstOrNull { it.matchesTarget(this) } ?: this
+
+    fun matchesTarget(other: ProxyEntry): Boolean =
+        scheme.equals(other.scheme, ignoreCase = true) &&
+            host.equals(other.host, ignoreCase = true) &&
+            port == other.port && uuid == other.uuid && password == other.password
+
     val sortRank: Int
         get() = when {
             !udpCapable || health == ProxyHealth.UNSUPPORTED -> 4

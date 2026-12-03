@@ -100,12 +100,22 @@ object SubParser {
     }
     private val ipv4Regex = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
 
-    private fun resolveHost(host: String, timeoutMs: Int): String? {
+    internal fun resolveHost(
+        host: String,
+        timeoutMs: Int,
+        resolver: (String) -> String = {
+            java.net.InetAddress.getByName(it).hostAddress
+        },
+    ): String? {
         val value = host.trim().trim('[', ']')
         if (value.isBlank()) return null
-        if (value.contains(':') || ipv4Regex.matches(value)) return value
+        if (value.contains(':')) return value
+        if (ipv4Regex.matches(value) &&
+            value.split('.').all { (it.toIntOrNull() ?: -1) in 0..255 }) {
+            return value
+        }
         if (timeoutMs <= 0) return null
-        val task = FutureTask(Callable { java.net.InetAddress.getByName(value).hostAddress })
+        val task = FutureTask(Callable { resolver(value) })
         return try {
             dnsExecutor.execute(task)
             task.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
