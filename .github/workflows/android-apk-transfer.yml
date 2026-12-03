@@ -84,20 +84,23 @@ jobs:
 
       - name: Create draft release
         run: |
+          printf '%s\n' \
+            "CloudX WARP NEO 0.1.1 Android release." \
+            "" \
+            "- Fixed sing-box 1.14.7 WireGuard endpoint configuration" \
+            "- Fixed Cloudflare endpoint :0 port suffix parsing" \
+            "- Fixed country flag rendering and ISO country validation" \
+            "- Added multi-provider IP geolocation for all unknown proxy countries" \
+            "- APK Signature Scheme v2/v3 verified with Android apksigner" \
+            "- 178 automated tests passed" \
+            "" \
+            "APK SHA-256: $EXPECTED_SHA256" \
+            "Signing certificate SHA-256: $EXPECTED_CERT_SHA256" \
+            > /tmp/release-notes.md
           gh release create v0.1.1 --draft \
             --target f3e34d0ea7e1eda5168c9f901abbcf74af93657e \
             --title "CloudX WARP NEO 0.1.1" \
-            --notes "CloudX WARP NEO 0.1.1 Android release.
-
-- Fixed sing-box 1.14.7 WireGuard endpoint configuration
-- Fixed Cloudflare endpoint :0 port suffix parsing
-- Fixed country flag rendering and ISO country validation
-- Added multi-provider IP geolocation for all unknown proxy countries
-- APK Signature Scheme v2/v3 verified with Android apksigner
-- 178 automated tests passed
-
-APK SHA-256: $EXPECTED_SHA256
-Signing certificate SHA-256: $EXPECTED_CERT_SHA256"
+            --notes-file /tmp/release-notes.md
 
       - name: Upload APK and checksum
         run: |
