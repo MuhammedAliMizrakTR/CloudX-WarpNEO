@@ -67,7 +67,7 @@ apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.0.apk
 Bu uygulama için ayrı bir RSA 4096 release anahtarı oluşturulmuştur. Sertifika SHA-256:
 
 ```text
-6C:05:EA:DE:82:B0:24:23:4C:6B:89:A9:F0:0B:0E:99:A2:EA:7E:B3:AA:1F:22:F3:74:2C:38:7D:2C:A7:43:5A
+A5:18:50:57:BC:BF:BA:4E:18:C1:34:E6:40:7F:96:F0:FA:9E:99:A8:99:5E:FB:38:39:32:67:AF:98:F4:42:49
 ```
 
 Anahtar ve parola dosyaları `android/secrets/` altında tutulur ve `.gitignore` ile dışlanır. Bir sonraki sürümde aynı imzayı korumak için bu anahtarı güvenli bir yerde yedekleyin.
