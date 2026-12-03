@@ -14,6 +14,9 @@ jobs:
   upload:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UNSIGNED_MANIFEST_SHA: 8a80bd6b96c4cc6b4c75a995e568269f76c42b13
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,9 +56,6 @@ jobs:
 
       - name: Create chunked Git blobs
         id: blob
-    env:
-      GH_TOKEN: ${{ github.token }}
-      UNSIGNED_MANIFEST_SHA: 8a80bd6b96c4cc6b4c75a995e568269f76c42b13
         run: |
           python3 - "/tmp/CloudX-Flare-v0.1.2-unsigned.apk" "$GITHUB_REPOSITORY" "$GITHUB_OUTPUT" <<'PY'
           import base64
