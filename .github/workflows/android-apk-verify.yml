@@ -7,7 +7,7 @@ on:
       - ".github/workflows/android-apk-verify.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify:
@@ -69,22 +69,31 @@ jobs:
           PY
 
       - name: Verify APK signature and alignment
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           APK=/tmp/CloudX-Flare-v0.1.0.apk
           set +e
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$APK" > /tmp/apksigner-verify.txt 2>&1
-          rc=$?
+          signer_rc=$?
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK" > /tmp/zipalign-verify.txt 2>&1
+          align_rc=$?
           set -e
-          cat /tmp/apksigner-verify.txt
-          if [ "$rc" -ne 0 ]; then
-            output=$(cat /tmp/apksigner-verify.txt)
-            msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
-            echo "::error::$msg"
-            exit "$rc"
-          fi
+          {
+            echo "apksigner exit: $signer_rc"
+            cat /tmp/apksigner-verify.txt
+            echo
+            echo "zipalign exit: $align_rc"
+            cat /tmp/zipalign-verify.txt
+          } > /tmp/apk-verification-log.txt
+          log_b64=$(base64 -w0 /tmp/apk-verification-log.txt)
+          printf '{"content":"%s","encoding":"base64"}' "$log_b64" > /tmp/log-blob-request.json
+          log_blob=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input /tmp/log-blob-request.json --jq '.sha')
+          echo "::notice title=APK verification log blob::$log_blob"
+          cat /tmp/apk-verification-log.txt
+          if [ "$signer_rc" -ne 0 ]; then exit "$signer_rc"; fi
+          if [ "$align_rc" -ne 0 ]; then exit "$align_rc"; fi
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
           grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" /tmp/apksigner-verify.txt
-          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK" > /tmp/zipalign-verify.txt
-          tail -5 /tmp/zipalign-verify.txt
           echo "::notice::Signed APK verified with v2/v3, expected certificate, and 4-byte alignment."
