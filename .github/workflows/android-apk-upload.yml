@@ -27,6 +27,11 @@ jobs:
       EXPECTED_SHA256: a5a94e2fd82cb8acc264f2156810f83a67fcf58508a68475466d10814f90c51e
       EXPECTED_CERT_SHA256: a5185057bcbfba4e18c134e6407f96f0fa9e99a8995efb38393267af98f44249
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -102,12 +107,19 @@ jobs:
           Signing certificate SHA-256: a5185057bcbfba4e18c134e6407f96f0fa9e99a8995efb38393267af98f44249
           NOTES
 
-      - name: Create draft release
+      - name: Create or update draft release
         run: |
-          gh release create v0.1.4 --draft \
-            --target 5a9ec77a708c3711ff6f85d6c575dd97e5104f36 \
-            --title "CloudX WARP NEO 0.1.4" \
-            --notes-file /tmp/release-notes.md
+          if gh release view v0.1.4 >/dev/null 2>&1; then
+            gh release edit v0.1.4 --draft \
+              --target 5a9ec77a708c3711ff6f85d6c575dd97e5104f36 \
+              --title "CloudX WARP NEO 0.1.4" \
+              --notes-file /tmp/release-notes.md
+          else
+            gh release create v0.1.4 --draft \
+              --target 5a9ec77a708c3711ff6f85d6c575dd97e5104f36 \
+              --title "CloudX WARP NEO 0.1.4" \
+              --notes-file /tmp/release-notes.md
+          fi
 
       - name: Upload APK and checksum
         run: |
