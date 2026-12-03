@@ -23,8 +23,8 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      MANIFEST_SHA: aa6e657f25ac7a6de2a0d2ccfe5eca8ed16bd29e
-      EXPECTED_SHA256: 593a5ee5298125eeff0500568e5339cb4d2a0bd73deedf941a41b410bb58e000
+      MANIFEST_SHA: cc307de0d522c72ab74e3bd14d2804e88f32b5af
+      EXPECTED_SHA256: 462e34740823a553014748ebbabc7d8b8047e87f79b4b525fea6638470a6f3ad
       EXPECTED_CERT_SHA256: be4a729a1421c361043dcaf60e2f55d97dbbd6e2aa967f37442bfb0e499a3a0f
     steps:
       - name: Checkout
@@ -60,7 +60,7 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           manifest = json.load(open("/tmp/release-apk-manifest.json"))
-          output = "/tmp/CloudX-Flare-v0.1.9.apk"
+          output = "/tmp/CloudX-Flare-v0.1.10.apk"
           digest = hashlib.sha256()
           written = 0
           with open(output, "wb") as out:
@@ -79,11 +79,11 @@ jobs:
               raise SystemExit("APK integrity check failed")
           print(f"APK SHA-256: {digest.hexdigest()}")
           PY
-          sha256sum /tmp/CloudX-Flare-v0.1.9.apk | sed 's|/tmp/||' > /tmp/SHA256SUMS
+          sha256sum /tmp/CloudX-Flare-v0.1.10.apk | sed 's|/tmp/||' > /tmp/SHA256SUMS
 
       - name: Verify APK signature and alignment
         run: |
-          APK=/tmp/CloudX-Flare-v0.1.9.apk
+          APK=/tmp/CloudX-Flare-v0.1.10.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apksigner-verify.txt
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
@@ -94,23 +94,21 @@ jobs:
       - name: Write release notes
         run: |
           cat > /tmp/release-notes.md <<'NOTES'
-          CloudX WARP NEO 0.1.9 Android release.
+          CloudX WARP NEO 0.1.10 Android release.
 
-          - Fixed VPN startup: `FlarePlatform` now receives the active `FlareVpnService` explicitly, so libbox can open the Android TUN interface instead of failing with "Bu platformda TUN açılamaz".
-          - The TCP test button now checks for a WARP profile first and shows a clear warning instead of failing when no profile exists.
-          - Removed the unnecessary No-root / Android 7+ / M3 Expressive pills from the home screen.
+          - Fixed the VPN startup allocation/OOM loop: libbox TUN option getters return a new iterator on every call. Kotlin now stores each iterator once, drains it safely, and enforces strict address/route/DNS limits.
+          - Fixed the TCP test path: it no longer requires or reads a WARP profile, runs off the main thread, uses bounded batches and 24-way concurrency, and converts per-proxy failures into UI status instead of letting them crash the app.
+          - Added regression tests for runaway TUN iterators, unsupported proxy entries, and raw TCP testing without any WARP profile.
           - APK Signature Scheme v2/v3 verified with Android apksigner.
 
-          This release keeps the v0.1.8 signing key and can be installed as a normal update.
-
-          APK SHA-256: 593a5ee5298125eeff0500568e5339cb4d2a0bd73deedf941a41b410bb58e000
+          APK SHA-256: 462e34740823a553014748ebbabc7d8b8047e87f79b4b525fea6638470a6f3ad
           Signing certificate SHA-256: be4a729a1421c361043dcaf60e2f55d97dbbd6e2aa967f37442bfb0e499a3a0f
           NOTES
 
       - name: Upload APK and checksum
         run: |
-          gh release upload v0.1.9 /tmp/CloudX-Flare-v0.1.9.apk /tmp/SHA256SUMS --clobber
-          gh release view v0.1.9 --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.state)"'
+          gh release upload v0.1.10 /tmp/CloudX-Flare-v0.1.10.apk /tmp/SHA256SUMS --clobber
+          gh release view v0.1.10 --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.state)"'
 
       - name: Publish release
-        run: gh release edit v0.1.9 --draft=false
+        run: gh release edit v0.1.10 --draft=false
