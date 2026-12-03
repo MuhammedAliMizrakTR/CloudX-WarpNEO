@@ -34,7 +34,8 @@ object SingBoxConfig {
             put("address", JSONArray().put("172.19.0.1/30")
                 .put("fdfe:dcba:9876::1/126"))
             put("mtu", 1500); put("auto_route", true); put("strict_route", false)
-            put("stack", "mixed"); put("sniff", true)
+            // sniff artık route rule action'ı; inbound alanı sing-box 1.13'te kaldırıldı.
+            put("stack", "mixed")
         }))
 
         val warpEndpoint = JSONObject().apply {

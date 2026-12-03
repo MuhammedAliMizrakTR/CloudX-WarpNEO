@@ -7,7 +7,7 @@ yöntemleriyle kullanmak için yazılmış, **sıfır bağımlılıklı** (yaln�
 Python 3.9+ standart kütüphanesi) bir araç takımı. Komut satırı arayüzü ve
 tek dosyalık yerel web arayüzü içerir.
 
-> **Durum:** fonksiyonel / erken sürüm (0.1.5). 179 birim testi geçiyor.
+> **Durum:** fonksiyonel / erken sürüm (0.1.6). 179 birim testi geçiyor.
 > Lisans: GPL-2.0 (depodaki `LICENSE` ile aynı).
 
 **Android:** No-root, Material 3 Expressive arayüzlü WARP + ücretsiz proxy zinciri uygulaması için [`android/README.md`](android/README.md) dosyasına bakın. Android 7+ (API 24), Android 17/API 37 hedefi.
