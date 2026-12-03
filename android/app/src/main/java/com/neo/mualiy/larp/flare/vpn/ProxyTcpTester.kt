@@ -9,9 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * NekoBox/Mihomo'daki gibi yalnızca hedef TCP portuna bağlantı kurar.
@@ -21,11 +24,12 @@ object ProxyTcpTester {
     private const val CONNECT_TIMEOUT_MS = 2_500
     private const val PARALLELISM = 12
     private const val BATCH_SIZE = 64
+    private const val PROGRESS_EVERY = 16
 
     suspend fun test(
         entries: List<ProxyEntry>,
         deadlineNanos: Long,
-        onBatch: suspend () -> Unit,
+        onProgress: suspend (completed: Int, total: Int, healthy: Int) -> Unit,
     ): Int = withContext(Dispatchers.IO) {
         val candidates = entries.filter { it.udpCapable && SingBoxConfig.isSupported(it) }
         val candidateSet = candidates.toHashSet()
@@ -41,12 +45,17 @@ object ProxyTcpTester {
             it.healthDetail = ""
             it.urlLatencyMs = 0.0
         }
-        onBatch()
+        val completed = AtomicInteger(0)
+        val healthy = AtomicInteger(0)
+        val progressMutex = Mutex()
+        var lastReported = 0
+        onProgress(0, candidates.size, 0)
 
         val gate = Semaphore(PARALLELISM)
         coroutineScope {
-            // UI yalnızca test sonunda guncellenir. Ara adimlarda buyuk proxy
-            // listesini tekrar tekrar filtreleme/siralama ana thread'i kilitleyordu.
+            // Proxy listesi test sonrana kadar UI'da degismez; yalnizca ucuz
+            // ilerleme sayacini guncelleriz. Boylece buyuk listeler her adimda
+            // yeniden filtrelenip siralanmaz.
             candidates.chunked(BATCH_SIZE).map { batch ->
                 async {
                     for (entry in batch) {
@@ -77,9 +86,19 @@ object ProxyTcpTester {
                                 if (checked.alive == true) {
                                     entry.health = ProxyHealth.HEALTHY
                                     entry.healthDetail = "TCP bağlantısı başarılı"
+                                    healthy.incrementAndGet()
                                 } else {
                                     entry.health = ProxyHealth.UNHEALTHY
                                     entry.healthDetail = "TCP bağlantısı başarısız"
+                                }
+                            }
+                        }
+                        val done = completed.incrementAndGet()
+                        if (done % PROGRESS_EVERY == 0 || done == candidates.size) {
+                            progressMutex.withLock {
+                                if (done > lastReported) {
+                                    lastReported = done
+                                    onProgress(done, candidates.size, healthy.get())
                                 }
                             }
                         }
@@ -87,7 +106,7 @@ object ProxyTcpTester {
                 }
             }.awaitAll()
         }
-        onBatch()
-        candidates.count { it.health == ProxyHealth.HEALTHY }
+        onProgress(candidates.size, candidates.size, healthy.get())
+        healthy.get()
     }
 }

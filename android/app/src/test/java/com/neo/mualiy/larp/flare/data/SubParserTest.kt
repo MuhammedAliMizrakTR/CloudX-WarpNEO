@@ -1,7 +1,9 @@
 package com.neo.mualiy.larp.flare.data
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,5 +70,28 @@ class SubParserTest {
             SubParser.normalizeUrl(
                 "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt"),
         )
+    }
+
+    @Test
+    fun rawTcpCheckCannotBlockForever() = runBlocking {
+        val entry = ProxyEntry(
+            scheme = "vless", name = "blocked", host = "127.0.0.1", port = 9,
+        )
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val startedAt = System.nanoTime()
+        try {
+            val result = SubParser.checkRaw(entry, 500) { _, _, _, _ ->
+                started.countDown()
+                release.await()
+                true
+            }
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            assertFalse(result.alive == true)
+            assertTrue("raw TCP check took ${elapsedMs}ms", elapsedMs < 5_000)
+            assertTrue(started.await(1, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
     }
 }

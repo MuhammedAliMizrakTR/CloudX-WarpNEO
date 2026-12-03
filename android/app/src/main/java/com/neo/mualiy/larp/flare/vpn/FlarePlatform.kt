@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import android.util.Log
 import com.neo.mualiy.larp.flare.MainActivity
 import com.neo.mualiy.larp.flare.R
@@ -30,17 +31,29 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     private val cm get() = context.getSystemService(ConnectivityManager::class.java)
     private val currentNetwork: Network?
         get() = service.currentNetwork
-    private var listener: InterfaceUpdateListener? = null
+    @Volatile private var listener: InterfaceUpdateListener? = null
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
-    override fun autoDetectInterfaceControl(fd: Int) { service.protect(fd) }
+    override fun autoDetectInterfaceControl(fd: Int) {
+        if (!service.protect(fd)) {
+            Log.e("FlareVPN", "VPN socket protect failed: fd=$fd")
+            error("VPN socket protect failed: fd=$fd")
+        }
+    }
 
     override fun openTun(options: TunOptions): Int {
         val vpn = service
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
+        // libbox/sing-tun expects a non-blocking TUN descriptor. Android's
+        // default is non-blocking; setBlocking(true) can stall the Go poller.
         val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
-            .setBlocking(true)
+            .setBlocking(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
+        currentNetwork?.let { network ->
+            runCatching { b.setUnderlyingNetworks(arrayOf(network)) }.onFailure {
+                Log.w("FlareVPN", "TUN underlying network could not be set", it)
+            }
+        }
         // Her getter cagrisi yeni bir Go iterator'u donduruyor. Iterator'u
         // bir kez saklamazsan hasNext() sonsuza kadar true kalir ve Builder
         // bellek tuketene kadar adres/rota ekler.
@@ -72,7 +85,9 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         val dnsCount = drainTunItems(TUN_MAX_DNS_SERVERS, "DNS sunuculari",
             dnsServers::hasNext, dnsServers::next) { b.addDnsServer(it) }
         Log.i("FlareVPN", "TUN routes: v4=$routeCount4 v6=$routeCount6 " +
-            "addresses: v4=$addressCount4 v6=$addressCount6 dns=$dnsCount")
+            "addresses: v4=$addressCount4 v6=$addressCount6 dns=$dnsCount " +
+            "mtu=${options.mtu} autoRoute=${options.autoRoute} " +
+            "underlying=${currentNetwork?.networkHandle ?: -1}")
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)
         val pfd = b.establish() ?: error("TUN açılamadı")
@@ -111,14 +126,27 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     override fun getInterfaces(): NetworkInterfaceIterator {
         val result = mutableListOf<io.nekohasekai.libbox.NetworkInterface>()
         val networks = cm.allNetworks
-        val byName = NetworkInterface.getNetworkInterfaces().toList().associateBy { it.name }
+        val byName = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList().associateBy { it.name }
+        }.getOrDefault(emptyMap())
         for (network in networks) {
             val lp = cm.getLinkProperties(network) ?: continue
             val nc = cm.getNetworkCapabilities(network) ?: continue
+            // Kendi VPN ağımız fiziksel uplink değildir. Onu listeye eklemek
+            // sing-box'un çıkış arayüzü seçimini bozabilir.
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             val ni = byName[lp.interfaceName] ?: continue
+            val hasInternet = nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val loopback = ni.isLoopback
+            val pointToPoint = ni.isPointToPoint
+            val multicast = runCatching { ni.supportsMulticast() }.getOrDefault(false)
+            val linkFlags = networkInterfaceFlags(hasInternet, loopback, pointToPoint, multicast)
+            Log.d("FlareVPN", "network interface: name=${lp.interfaceName} " +
+                "index=${ni.index} flags=$linkFlags internet=$hasInternet")
             result += io.nekohasekai.libbox.NetworkInterface().apply {
                 name = lp.interfaceName; index = ni.index
                 mtu = ni.mtu; metered = !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                this.flags = linkFlags
                 type = when {
                     nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
                     nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
@@ -178,6 +206,8 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         val index = name.takeIf { it.isNotBlank() }?.let {
             runCatching { NetworkInterface.getByName(it).index }.getOrDefault(-1)
         } ?: -1
+        Log.d("FlareVPN", "default interface: name=$name index=$index " +
+            "network=${n?.networkHandle ?: -1}")
         l.updateDefaultInterface(name, index, false, false)
     }
 
@@ -187,4 +217,23 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         override fun hasNext(): Boolean = it.hasNext()
         override fun next(): String = it.next()
     }
+}
+
+/**
+ * libbox NetworkManager yalnızca net.FlagUp ayarlı arayüzleri kullanılabilir
+ * sayar. Android tarafında bu bayrakları doldurmazsak fiziksel ağ liste boş
+ * kalır ve WARP UDP çıkışı arayüz seçemez.
+ */
+internal fun networkInterfaceFlags(
+    hasInternet: Boolean,
+    isLoopback: Boolean,
+    isPointToPoint: Boolean,
+    supportsMulticast: Boolean,
+): Int {
+    var flags = 0
+    if (hasInternet) flags = flags or OsConstants.IFF_UP or OsConstants.IFF_RUNNING
+    if (isLoopback) flags = flags or OsConstants.IFF_LOOPBACK
+    if (isPointToPoint) flags = flags or OsConstants.IFF_POINTOPOINT
+    if (supportsMulticast) flags = flags or OsConstants.IFF_MULTICAST
+    return flags
 }

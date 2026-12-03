@@ -1,6 +1,7 @@
 package com.neo.mualiy.larp.flare.vpn
 
 import android.content.Context
+import com.neo.mualiy.larp.flare.BuildConfig
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.SetupOptions
 
@@ -17,10 +18,13 @@ object LibboxRuntime {
             workingPath = app.filesDir.path
             tempPath = app.cacheDir.path
             fixAndroidStack = false
-            logMaxLines = 500
+            logMaxLines = 2_000
+            // Gerçek cihazda WARP el sıkışmasını ve TUN paket akışını görebilmek
+            // için libbox debug mesajlari logcat'e de yazilir.
+            debug = true
             crashReportSource = "Flare"
-            appVersion = "0.1.11"
-            appMarketingVersion = "0.1.11"
+            appVersion = BuildConfig.VERSION_CODE.toString()
+            appMarketingVersion = BuildConfig.VERSION_NAME
         })
         ready = true
     }

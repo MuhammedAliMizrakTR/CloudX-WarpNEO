@@ -253,7 +253,10 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                     it.healthDetail = ""; it.urlLatencyMs = 0.0; it.rttMs = 0.0
                 }
                 val healthy = ProxyTcpTester.test(entries,
-                    System.nanoTime() + 45_000_000_000L) { }
+                    System.nanoTime() + 45_000_000_000L) { completed, total, healthyCount ->
+                    _ui.update { it.copy(progress = "TCP testi · $completed/$total · " +
+                        "$healthyCount açık") }
+                }
                 val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
                 val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
                 _ui.update { it.copy(proxies = entries,

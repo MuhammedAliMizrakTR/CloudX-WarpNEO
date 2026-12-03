@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
@@ -22,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.Inflater
 
@@ -105,6 +108,12 @@ object SubParser {
     private val dnsExecutor = Executors.newFixedThreadPool(32) { runnable ->
         Thread(runnable, "flare-dns").apply { isDaemon = true }
     }
+    // Android/Java DNS ve bazı cihazlarin TCP connect() implementasyonu
+    // kesintiyi geciktirebilir. Cagiranın mutlak surede donmasini onlemek icin
+    // baglantinin tamamini ayri bir Future icinde calistirip socket'i kapatiriz.
+    private val tcpExecutor = Executors.newFixedThreadPool(32) { runnable ->
+        Thread(runnable, "flare-tcp").apply { isDaemon = true }
+    }
     private val ipv4Regex = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
 
     internal fun resolveHost(
@@ -126,6 +135,10 @@ object SubParser {
         return try {
             dnsExecutor.execute(task)
             task.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            null
         } catch (_: Exception) {
             task.cancel(true)
             null
@@ -139,7 +152,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.11")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.12")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -541,25 +554,66 @@ object SubParser {
     // --- canlılık + IP coğrafyası ----------------------------------------
 
     suspend fun checkRaw(entry: ProxyEntry, timeoutMs: Int = 1_800): ProxyEntry =
-        withContext(Dispatchers.IO) {
-            val start = System.nanoTime()
-            try {
-                val address = resolveHost(entry.host, minOf(timeoutMs, 1_200))
-                    ?: throw java.net.UnknownHostException(entry.host)
-                val elapsedMs = (System.nanoTime() - start) / 1_000_000L
-                val connectTimeout = (timeoutMs - elapsedMs).coerceAtLeast(1L).toInt()
-                java.net.Socket().use { socket ->
-                    socket.connect(InetSocketAddress(address, entry.port), connectTimeout)
-                }
-                entry.alive = true
-                entry.rttMs = (System.nanoTime() - start) / 1_000_000.0
-            } catch (_: Exception) {
-                entry.alive = false
-                entry.rttMs = 0.0
-            }
-            entry.checkedAt = System.currentTimeMillis()
-            entry
+        checkRaw(entry, timeoutMs, ::connectRaw)
+
+    internal suspend fun checkRaw(
+        entry: ProxyEntry,
+        timeoutMs: Int,
+        connector: (host: String, port: Int, timeoutMs: Int, socketRef: AtomicReference<Socket>) -> Boolean,
+    ): ProxyEntry = withContext(Dispatchers.IO) {
+        val start = System.nanoTime()
+        val totalTimeoutMs = timeoutMs.coerceAtLeast(1)
+        val socketRef = AtomicReference<Socket>()
+        val task = FutureTask(Callable {
+            val address = resolveHost(entry.host, minOf(totalTimeoutMs, 1_200))
+                ?: return@Callable false
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+            val connectTimeout = (totalTimeoutMs - elapsedMs).coerceAtLeast(1L).toInt()
+            connector(address, entry.port, connectTimeout, socketRef)
+        })
+        try {
+            tcpExecutor.execute(task)
+            entry.alive = task.get(totalTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            entry.rttMs = if (entry.alive == true) {
+                (System.nanoTime() - start) / 1_000_000.0
+            } else 0.0
+        } catch (_: TimeoutException) {
+            runCatching { socketRef.get()?.close() }
+            task.cancel(true)
+            entry.alive = false
+            entry.rttMs = 0.0
+        } catch (e: InterruptedException) {
+            runCatching { socketRef.get()?.close() }
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            entry.alive = false
+            entry.rttMs = 0.0
+        } catch (_: Exception) {
+            task.cancel(true)
+            entry.alive = false
+            entry.rttMs = 0.0
         }
+        entry.checkedAt = System.currentTimeMillis()
+        entry
+    }
+
+    private fun connectRaw(
+        host: String,
+        port: Int,
+        timeoutMs: Int,
+        socketRef: AtomicReference<Socket>,
+    ): Boolean {
+        val socket = Socket()
+        socketRef.set(socket)
+        if (Thread.currentThread().isInterrupted) {
+            socket.close()
+            return false
+        }
+        socket.use {
+            it.connect(InetSocketAddress(host, port), timeoutMs.coerceAtLeast(1))
+        }
+        return true
+    }
 
     suspend fun checkAlive(entry: ProxyEntry, timeoutMs: Int = 5_000): ProxyEntry =
         checkRaw(entry, timeoutMs)
@@ -570,7 +624,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.11")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.12")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -587,7 +641,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.11")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.12")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }

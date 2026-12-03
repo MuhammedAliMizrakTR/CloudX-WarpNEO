@@ -41,15 +41,29 @@ class FlareVpnService : VpnService(), CommandServerHandler {
 
     private var server: CommandServer? = null
     var tunDescriptor: ParcelFileDescriptor? = null
-    var currentNetwork: Network? = null
+    @Volatile var currentNetwork: Network? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val platform by lazy { FlarePlatform(service = this) }
+    private val physicalNetworks = mutableSetOf<Network>()
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            currentNetwork = network; platform.onNetworkChanged()
+            if (isPhysicalInternetNetwork(network)) {
+                synchronized(physicalNetworks) { physicalNetworks += network }
+                updateCurrentNetwork()
+            }
         }
         override fun onLost(network: Network) {
-            if (currentNetwork == network) { currentNetwork = null; platform.onNetworkChanged() }
+            synchronized(physicalNetworks) { physicalNetworks -= network }
+            if (currentNetwork == network) updateCurrentNetwork()
+        }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                synchronized(physicalNetworks) { physicalNetworks -= network }
+            } else {
+                synchronized(physicalNetworks) { physicalNetworks += network }
+            }
+            updateCurrentNetwork()
         }
     }
     private val stopReceiver = object : BroadcastReceiver() {
@@ -64,9 +78,46 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         else registerReceiver(stopReceiver, filter)
         val cm = getSystemService(ConnectivityManager::class.java)
         val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED).build()
-        runCatching { cm.requestNetwork(request, networkCallback) }
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        // requestNetwork yerine registerNetworkCallback kullan: uygulamanın
+        // varsayılan ağını değiştirmeden fiziksel uplink'leri takip eder ve VPN
+        // kendi ağı olarak göründüğünde onu yok sayar.
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                cm.registerNetworkCallback(request, networkCallback)
+            } else {
+                cm.registerDefaultNetworkCallback(networkCallback)
+            }
+        }.onFailure {
+            Log.e("FlareVPN", "network callback registration failed", it)
+        }
+        val existing = cm.allNetworks.filter { isPhysicalInternetNetwork(it) }
+        synchronized(physicalNetworks) { physicalNetworks += existing }
+        updateCurrentNetwork()
+    }
+
+    private fun isPhysicalInternetNetwork(network: Network): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val capabilities = cm.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }
+
+    private fun updateCurrentNetwork() {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val active = cm.activeNetwork
+        val next = synchronized(physicalNetworks) {
+            when {
+                active != null && active in physicalNetworks -> active
+                physicalNetworks.isNotEmpty() -> physicalNetworks.first()
+                else -> null
+            }
+        }
+        if (next != currentNetwork) {
+            currentNetwork = next
+            Log.i("FlareVPN", "underlying network changed: ${next?.networkHandle ?: -1}")
+            platform.onNetworkChanged()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -83,8 +134,11 @@ class FlareVpnService : VpnService(), CommandServerHandler {
                 created.start()
                 server = created
                 val config = File(path).readText()
+                Log.i("FlareVPN", "starting libbox: configBytes=${config.length} " +
+                    "underlying=${currentNetwork?.networkHandle ?: -1}")
                 created.startOrReloadService(config, OverrideOptions())
-                VpnRuntime.report(VpnState.CONNECTED, "WARP → proxy bağlantısı etkin")
+                Log.i("FlareVPN", "libbox started; TUN is active (WARP handshake is asynchronous)")
+                VpnRuntime.report(VpnState.CONNECTED, "TUN etkin; WARP/proxy tüneli başlatıldı")
             } catch (e: Throwable) {
                 Log.e("FlareVPN", "start failed", e)
                 server = null
