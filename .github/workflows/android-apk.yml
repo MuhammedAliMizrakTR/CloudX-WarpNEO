@@ -112,6 +112,8 @@ jobs:
         working-directory: android
         run: |
           if ! ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
+            # Birim testi hata ayrıntılarını runner logunda görünür bırak.
+            find app/build/test-results/testDebugUnitTest -name '*.xml' -print -exec cat {} \; 2>/dev/null || true
             # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
             grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
               msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
@@ -153,5 +155,7 @@ jobs:
             /tmp/libbox-build.log
             /tmp/gradle-build.log
             /tmp/libbox-classes.jar
+            android/app/build/test-results/testDebugUnitTest
+            android/app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
           retention-days: 7
