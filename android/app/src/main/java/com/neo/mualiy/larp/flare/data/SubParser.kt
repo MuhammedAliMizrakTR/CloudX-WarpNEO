@@ -95,7 +95,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -298,6 +298,7 @@ object SubParser {
                     put("type", o.optString("net", "tcp"))
                     put("host", o.optString("host")); put("path", o.optString("path"))
                     put("security", o.optString("tls")); put("sni", o.optString("sni"))
+                    put("alter_id", o.optInt("aid", 0).toString())
                     o.optString("alpn").takeIf { it.isNotBlank() }?.let { put("alpn", it) }
                     o.optString("fp").takeIf { it.isNotBlank() }?.let { put("fingerprint", it) }
                 },
@@ -346,7 +347,11 @@ object SubParser {
             "tuic" -> {
                 uuid = userinfo.substringBefore(':'); password = userinfo.substringAfter(':', "")
             }
-            "hysteria2", "hy2", "hysteria" -> { password = unquote(userinfo); uuid = "" }
+            "hysteria2", "hy2" -> { password = unquote(userinfo); uuid = "" }
+            "hysteria" -> {
+                password = unquote(userinfo.ifBlank { params["auth"].orEmpty() })
+                uuid = ""
+            }
         }
         if (host.isBlank()) return null
         val entry = ProxyEntry(
@@ -423,7 +428,13 @@ object SubParser {
                 "sni" to (fields["servername"] ?: fields["sni"].orEmpty()),
             )
             fields["flow"]?.let { params["flow"] = it }
+            fields["alterId"]?.let { params["alter_id"] = it }
+            fields["alter-id"]?.let { params["alter_id"] = it }
             fields["alpn"]?.let { params["alpn"] = it }
+            fields["obfs"]?.let { params["obfs"] = it }
+            fields["obfs-password"]?.let { params["obfs-password"] = it }
+            fields["up-mbps"]?.let { params["up_mbps"] = it }
+            fields["down-mbps"]?.let { params["down_mbps"] = it }
             fields["congestion-controller"]?.let { params["congestion_control"] = it }
             fields["fingerprint"]?.let { params["fingerprint"] = it }
             fields["public-key"]?.let { params["pbk"] = it }
@@ -483,7 +494,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -500,7 +511,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.3")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }

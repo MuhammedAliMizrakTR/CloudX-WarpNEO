@@ -100,14 +100,28 @@ object SingBoxConfig {
                 (e.params["packet_encoding"] ?: e.params["packetEncoding"])
                     ?.takeIf { it.isNotBlank() }?.let { out.put("packet_encoding", it) }
             }
-            "vmess" -> out.put("uuid", e.uuid).put("security", e.method.ifBlank { "auto" })
-            "hysteria2", "hy2", "hysteria" -> {
+            "vmess" -> {
+                out.put("uuid", e.uuid).put("security", e.method.ifBlank { "auto" })
+                (e.params["alter_id"] ?: e.params["alterId"])?.toIntOrNull()?.let {
+                    out.put("alter_id", it)
+                }
+                (e.params["packet_encoding"] ?: e.params["packetEncoding"])
+                    ?.takeIf { it.isNotBlank() }?.let { out.put("packet_encoding", it) }
+            }
+            "hysteria2", "hy2" -> {
                 out.put("password", e.password)
                 e.params["obfs"]?.takeIf { it.isNotBlank() }?.let { obfs ->
                     e.params["obfs-password"]?.takeIf { it.isNotBlank() }?.let { password ->
                         out.put("obfs", JSONObject().put("type", obfs).put("password", password))
                     }
                 }
+            }
+            "hysteria" -> {
+                // Hysteria v1 `password` değil `auth_str` ve düz obfs metni ister.
+                if (e.password.isNotBlank()) out.put("auth_str", e.password)
+                e.params["obfs"]?.takeIf { it.isNotBlank() }?.let { out.put("obfs", it) }
+                (e.params["up_mbps"] ?: e.params["upmbps"])?.toIntOrNull()?.let { out.put("up_mbps", it) }
+                (e.params["down_mbps"] ?: e.params["downmbps"])?.toIntOrNull()?.let { out.put("down_mbps", it) }
             }
             "tuic" -> {
                 out.put("uuid", e.uuid).put("password", e.password)

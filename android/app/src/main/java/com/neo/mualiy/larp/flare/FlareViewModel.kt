@@ -54,6 +54,11 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
         selectedProxy = SubscriptionStore.selectedProxy(),
     )
 
+    init {
+        // Kalıcı seçim UI'da görünse de VPN kontrolörü process başında boş kalırdı.
+        VpnController.selectProxy(_ui.value.selectedProxy)
+    }
+
     fun reload() { _ui.update { it.copy(profiles = ProfileStore.all(),
         subscriptions = SubscriptionStore.all(), selectedProxy = SubscriptionStore.selectedProxy()) } }
 

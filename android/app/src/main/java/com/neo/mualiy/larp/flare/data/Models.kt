@@ -92,10 +92,11 @@ data class ProxyEntry(
 ) {
     val udpCapable: Boolean
         get() = when (scheme.lowercase()) {
-            "socks5", "socks5h", "socks", "ss", "hysteria2", "hy2",
-            "hysteria", "tuic" -> true
-            "vless" -> (params["flow"] ?: "").contains("xudp", true) ||
-                (params["packet_encoding"] ?: "").contains("xudp", true)
+            // sing-box 1.14.7 bu protokollerin tamamında UDP paket bağlantısını
+            // TCP/QUIC üzerinden taşıyabilir. VLESS'ta varsayılan packet_encoding
+            // xudp'dir; Trojan ve VMess de UDP-over-TCP destekler.
+            "socks5", "socks5h", "socks", "ss", "vless", "vmess", "trojan",
+            "hysteria2", "hy2", "hysteria", "tuic" -> true
             else -> false
         }
 

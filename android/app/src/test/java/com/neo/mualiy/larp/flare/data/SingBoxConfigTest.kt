@@ -65,6 +65,36 @@ class SingBoxConfigTest {
     }
 
     @Test
+    fun udpCapableMatchesSingBoxPacketSupport() {
+        fun entry(scheme: String) = ProxyEntry(scheme = scheme, name = scheme,
+            host = "192.0.2.1", port = 443)
+        listOf("socks5", "ss", "vless", "vmess", "trojan", "hysteria2", "hysteria", "tuic")
+            .forEach { assertTrue(it, entry(it).udpCapable) }
+        assertFalse(entry("http").udpCapable)
+        assertFalse(entry("https").udpCapable)
+    }
+
+    @Test
+    fun hysteriaV1UsesAuthStringAndPlainObfs() {
+        val proxy = ProxyEntry(scheme = "hysteria", name = "hy1", host = "192.0.2.4",
+            port = 443, password = "secret", params = mapOf("obfs" to "obfs-value"))
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals("secret", outbound.getString("auth_str"))
+        assertEquals("obfs-value", outbound.getString("obfs"))
+        assertFalse(outbound.has("password"))
+    }
+
+    @Test
+    fun vmessAlterIdAndPacketEncodingAreIncluded() {
+        val proxy = ProxyEntry(scheme = "vmess", name = "vmess", host = "192.0.2.5",
+            port = 443, uuid = "11111111-1111-1111-1111-111111111111",
+            params = mapOf("alter_id" to "8", "packet_encoding" to "xudp"))
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals(8, outbound.getInt("alter_id"))
+        assertEquals("xudp", outbound.getString("packet_encoding"))
+    }
+
+    @Test
     fun realityOptionsAreIncludedInUrlTestOutbound() {
         val proxy = ProxyEntry(
             scheme = "vless", name = "reality", host = "192.0.2.3", port = 443,

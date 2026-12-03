@@ -29,6 +29,32 @@
       "server": "192.0.2.10",
       "server_port": 1080,
       "version": "5"
+    },
+    {
+      "type": "hysteria",
+      "tag": "test-out-hysteria",
+      "server": "192.0.2.11",
+      "server_port": 443,
+      "auth_str": "fixture",
+      "obfs": "fixture",
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com"
+      }
+    },
+    {
+      "type": "vmess",
+      "tag": "test-out-vmess",
+      "server": "192.0.2.12",
+      "server_port": 443,
+      "uuid": "11111111-1111-1111-1111-111111111111",
+      "security": "auto",
+      "alter_id": 0,
+      "packet_encoding": "xudp",
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com"
+      }
     }
   ],
   "route": {
