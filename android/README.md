@@ -18,7 +18,7 @@ No-root Android uygulaması: **WARP/WireGuard çıkışı + ücretsiz subscripti
 4. İstediğinizde **TCP testi** düğmesine dokunun. Test, NekoBox/Mihomo'daki gibi yalnızca proxy sunucusunun TCP portuna bağlantı kurar; HTTP URL isteği veya sing-box test servisi başlatmaz. Başarılı proxy'ler TCP gecikmesine göre sıralanır. Başarısız proxy'ler kırmızı gösterilir ve seçilemez; kullanıcıdan başka bir proxy seçmesi istenir.
 5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
 
-İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. TCP testi 64 eşzamanlı bağlantı ve en fazla 2,5 saniyelik port bağlantısı süresiyle çalışır; toplam test bütçesi 45 saniyedir.
+İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. TCP testi WARP profili gerektirmez; 24 eşzamanlı bağlantı ve en fazla 2,5 saniyelik port bağlantısı süresiyle çalışır, toplam test bütçesi 45 saniyedir.
 
 ## Mimari
 
@@ -59,9 +59,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.9.apk \
+  --out dist/CloudX-Flare-v0.1.10.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.9.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.10.apk
 ```
 
 ## İmza

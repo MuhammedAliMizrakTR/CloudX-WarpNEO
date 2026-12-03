@@ -43,33 +43,40 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
             .setBlocking(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
-        while (options.inet4Address.hasNext()) {
-            val p = options.inet4Address.next(); b.addAddress(p.address(), p.prefix())
-        }
-        while (options.inet6Address.hasNext()) {
-            val p = options.inet6Address.next(); b.addAddress(p.address(), p.prefix())
-        }
+        // Her getter cagrisi yeni bir Go iterator'u donduruyor. Iterator'u
+        // bir kez saklamazsan hasNext() sonsuza kadar true kalir ve Builder
+        // bellek tuketene kadar adres/rota ekler.
+        val inet4Addresses = options.inet4Address
+        drainTunItems(TUN_MAX_ADDRESSES, "IPv4 adresleri", inet4Addresses::hasNext,
+            inet4Addresses::next) { p -> b.addAddress(p.address(), p.prefix()) }
+        val inet6Addresses = options.inet6Address
+        drainTunItems(TUN_MAX_ADDRESSES, "IPv6 adresleri", inet6Addresses::hasNext,
+            inet6Addresses::next) { p -> b.addAddress(p.address(), p.prefix()) }
         if (options.autoRoute) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                while (options.inet4RouteAddress.hasNext())
-                    b.addRoute(options.inet4RouteAddress.next().toIpPrefix())
-                while (options.inet6RouteAddress.hasNext())
-                    b.addRoute(options.inet6RouteAddress.next().toIpPrefix())
-                while (options.inet4RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet4RouteExcludeAddress.next().toIpPrefix())
-                while (options.inet6RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet6RouteExcludeAddress.next().toIpPrefix())
+                val inet4Routes = options.inet4RouteAddress
+                drainTunItems(TUN_MAX_ROUTES, "IPv4 rotalari", inet4Routes::hasNext,
+                    inet4Routes::next) { p -> b.addRoute(p.toIpPrefix()) }
+                val inet6Routes = options.inet6RouteAddress
+                drainTunItems(TUN_MAX_ROUTES, "IPv6 rotalari", inet6Routes::hasNext,
+                    inet6Routes::next) { p -> b.addRoute(p.toIpPrefix()) }
+                val inet4Excludes = options.inet4RouteExcludeAddress
+                drainTunItems(TUN_MAX_ROUTES, "IPv4 rota haricleri", inet4Excludes::hasNext,
+                    inet4Excludes::next) { p -> b.excludeRoute(p.toIpPrefix()) }
+                val inet6Excludes = options.inet6RouteExcludeAddress
+                drainTunItems(TUN_MAX_ROUTES, "IPv6 rota haricleri", inet6Excludes::hasNext,
+                    inet6Excludes::next) { p -> b.excludeRoute(p.toIpPrefix()) }
             } else {
-                while (options.inet4RouteRange.hasNext()) {
-                    val p = options.inet4RouteRange.next()
-                    b.addRoute(p.address(), p.prefix())
-                }
-                while (options.inet6RouteRange.hasNext()) {
-                    val p = options.inet6RouteRange.next()
-                    b.addRoute(p.address(), p.prefix())
-                }
+                val inet4Routes = options.inet4RouteRange
+                drainTunItems(TUN_MAX_ROUTES, "IPv4 rotalari", inet4Routes::hasNext,
+                    inet4Routes::next) { p -> b.addRoute(p.address(), p.prefix()) }
+                val inet6Routes = options.inet6RouteRange
+                drainTunItems(TUN_MAX_ROUTES, "IPv6 rotalari", inet6Routes::hasNext,
+                    inet6Routes::next) { p -> b.addRoute(p.address(), p.prefix()) }
             }
-            while (options.dnsServerAddress.hasNext()) b.addDnsServer(options.dnsServerAddress.next())
+            val dnsServers = options.dnsServerAddress
+            drainTunItems(TUN_MAX_DNS_SERVERS, "DNS sunuculari", dnsServers::hasNext,
+                dnsServers::next) { b.addDnsServer(it) }
         }
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)

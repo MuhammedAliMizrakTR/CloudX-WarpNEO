@@ -139,7 +139,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.9")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.10")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -570,7 +570,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.9")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.10")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -587,7 +587,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.9")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.10")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }

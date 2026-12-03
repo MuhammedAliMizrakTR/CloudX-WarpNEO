@@ -11,14 +11,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * NekoBox/Mihomo'daki gibi yalnızca hedef TCP portuna bağlantı kurar.
- * HTTP isteği, sing-box test servisi veya TUN başlatmaz; bu nedenle ek gecikme yaratmaz.
+ * HTTP isteği, sing-box test servisi veya TUN başlatmaz; WARP profili de gerekmez.
  */
 object ProxyTcpTester {
     private const val CONNECT_TIMEOUT_MS = 2_500
-    private const val PARALLELISM = 64
+    private const val PARALLELISM = 24
+    private const val BATCH_SIZE = 128
+    private const val PROGRESS_EVERY = 32
 
     suspend fun test(
         entries: List<ProxyEntry>,
@@ -42,31 +45,47 @@ object ProxyTcpTester {
         onBatch()
 
         val gate = Semaphore(PARALLELISM)
+        val completed = AtomicInteger(0)
         coroutineScope {
-            candidates.map { entry -> async {
-                gate.withPermit {
-                    val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L)
-                        .toInt()
-                    if (remainingMs <= 0) {
-                        entry.health = ProxyHealth.UNKNOWN
-                        entry.healthDetail = "Test süresi doldu; tekrar TCP testi yap"
-                    } else {
-                        val checked = SubParser.checkRaw(
-                            entry,
-                            minOf(CONNECT_TIMEOUT_MS, remainingMs),
-                        )
-                        entry.checkedAt = System.currentTimeMillis()
-                        entry.urlLatencyMs = 0.0
-                        if (checked.alive == true) {
-                            entry.health = ProxyHealth.HEALTHY
-                            entry.healthDetail = "TCP bağlantısı başarılı"
-                        } else {
-                            entry.health = ProxyHealth.UNHEALTHY
-                            entry.healthDetail = "TCP bağlantısı başarısız"
+            // Her proxy için ayrı coroutine açmak yerine küçük partiler halinde
+            // çalışırız; büyük aboneliklerde bellek ve görev sayısı kontrollü kalır.
+            candidates.chunked(BATCH_SIZE).map { batch ->
+                async {
+                    for (entry in batch) {
+                        gate.withPermit {
+                            val remainingMs = ((deadlineNanos - System.nanoTime()) / 1_000_000L)
+                                .toInt()
+                            if (remainingMs <= 0) {
+                                entry.health = ProxyHealth.UNKNOWN
+                                entry.healthDetail = "Test süresi doldu; tekrar TCP testi yap"
+                            } else {
+                                val checked = try {
+                                    SubParser.checkRaw(
+                                        entry,
+                                        minOf(CONNECT_TIMEOUT_MS, remainingMs),
+                                    )
+                                } catch (_: Exception) {
+                                    entry.apply {
+                                        alive = false
+                                        rttMs = 0.0
+                                        checkedAt = System.currentTimeMillis()
+                                    }
+                                }
+                                entry.checkedAt = System.currentTimeMillis()
+                                entry.urlLatencyMs = 0.0
+                                if (checked.alive == true) {
+                                    entry.health = ProxyHealth.HEALTHY
+                                    entry.healthDetail = "TCP bağlantısı başarılı"
+                                } else {
+                                    entry.health = ProxyHealth.UNHEALTHY
+                                    entry.healthDetail = "TCP bağlantısı başarısız"
+                                }
+                            }
                         }
+                        if (completed.incrementAndGet() % PROGRESS_EVERY == 0) onBatch()
                     }
                 }
-            } }.awaitAll()
+            }.awaitAll()
         }
         onBatch()
         candidates.count { it.health == ProxyHealth.HEALTHY }

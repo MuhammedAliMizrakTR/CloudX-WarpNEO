@@ -17,6 +17,7 @@ import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.vpn.VpnController
 import com.neo.mualiy.larp.flare.vpn.VpnRuntime
 import com.neo.mualiy.larp.flare.vpn.ProxyTcpTester
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -234,34 +235,40 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(message = "Test için önce VPN'yi durdur") }
             return
         }
-        if (ProfileStore.active() == null) {
-            _ui.update { it.copy(message = "TCP testi için önce WARP profili oluştur veya içe aktar. WARP sekmesinden profil ekleyebilirsin.") }
+        val original = _ui.value.proxies
+        if (original.isEmpty()) {
+            _ui.update { it.copy(message = "Önce aboneliklerden proxy listesi yükle") }
             return
         }
-        if (_ui.value.proxies.isEmpty()) return
-        val entries = _ui.value.proxies.map { it.copy() }
-        entries.forEach {
-            it.health = ProxyHealth.UNKNOWN
-            it.healthDetail = ""; it.urlLatencyMs = 0.0; it.rttMs = 0.0
-        }
-        _ui.update { it.copy(proxies = entries, loadingProxies = true,
-            progress = "TCP testi · 0 sağlıklı", message = "TCP testi çalışıyor…") }
+        _ui.update { it.copy(loadingProxies = true,
+            progress = "TCP testi hazırlanıyor…", message = "TCP testi çalışıyor…") }
         viewModelScope.launch {
             try {
-                val healthy = withContext(Dispatchers.IO) {
-                    ProxyTcpTester.test(entries,
-                        System.nanoTime() + 45_000_000_000L) {
-                        _ui.update { state -> state.copy(proxies = entries.toList(),
-                            progress = "TCP testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
-                    }
+                // Kopyalama ve test tamamen arka planda; WARP profili gerekmez.
+                val entries = withContext(Dispatchers.Default) { original.map { it.copy() } }
+                entries.forEach {
+                    it.health = ProxyHealth.UNKNOWN
+                    it.healthDetail = ""; it.urlLatencyMs = 0.0; it.rttMs = 0.0
+                }
+                _ui.update { it.copy(proxies = entries) }
+                val healthy = ProxyTcpTester.test(entries,
+                    System.nanoTime() + 45_000_000_000L) {
+                    _ui.update { state -> state.copy(proxies = entries,
+                        progress = "TCP testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
                 }
                 val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
                 val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
-                _ui.update { it.copy(proxies = entries.toList(),
+                _ui.update { it.copy(proxies = entries,
                     message = "TCP testi tamamlandı · $healthy açık · $unhealthy kapalı" +
                         (if (unknown > 0) " · $unknown test edilmedi" else "")) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                _ui.update { it.copy(proxies = original,
+                    message = "TCP testi için bellek yetersiz. Daha az proxy içeren bir abonelik seçip tekrar dene.") }
             } catch (e: Exception) {
-                _ui.update { it.copy(message = "Proxy testi başarısız: ${e.message ?: "bilinmeyen hata"}") }
+                _ui.update { it.copy(proxies = original,
+                    message = "Proxy testi başarısız: ${e.message ?: "bilinmeyen hata"}") }
             } finally {
                 _ui.update { it.copy(loadingProxies = false, progress = "") }
             }
