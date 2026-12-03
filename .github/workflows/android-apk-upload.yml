@@ -1,0 +1,118 @@
+name: Publish signed Android release APK
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - ".github/workflows/android-apk-upload.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MANIFEST_SHA: 2b020e5e1f3cf3049e9bf259a9e8d12b2a6a2f73
+      EXPECTED_SHA256: 06ea5802231b9bc8a7ac4c95205b05419e820860366ae81a41e9c7f590a9b3f2
+      EXPECTED_CERT_SHA256: 892435aaaef4503a8943f7e44657de43d4b20cab7738bf5163e02de3d5b08e72
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
+
+      - name: Install build tools
+        run: sdkmanager "build-tools;37.0.0"
+
+      - name: Reconstruct signed APK from Git blobs
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$MANIFEST_SHA" --jq '.content' | base64 -d > /tmp/release-apk-manifest.json
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest = json.load(open("/tmp/release-apk-manifest.json"))
+          output = "/tmp/CloudX-Flare-v0.1.5.apk"
+          digest = hashlib.sha256()
+          written = 0
+          with open(output, "wb") as out:
+              for chunk in manifest["chunks"]:
+                  raw = subprocess.check_output([
+                      "gh", "api", f"repos/{repo}/git/blobs/{chunk['sha']}", "--jq", ".content"
+                  ])
+                  data = base64.b64decode(raw)
+                  if len(data) != chunk["size"]:
+                      raise SystemExit("APK chunk size mismatch")
+                  out.write(data)
+                  digest.update(data)
+                  written += len(data)
+          expected = os.environ["EXPECTED_SHA256"]
+          if written != manifest["size"] or digest.hexdigest() != expected:
+              raise SystemExit("APK integrity check failed")
+          print(f"APK SHA-256: {digest.hexdigest()}")
+          PY
+          sha256sum /tmp/CloudX-Flare-v0.1.5.apk | sed 's|/tmp/||' > /tmp/SHA256SUMS
+
+      - name: Verify APK signature and alignment
+        run: |
+          APK=/tmp/CloudX-Flare-v0.1.5.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apksigner-verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner-verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apksigner-verify.txt
+          grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" /tmp/apksigner-verify.txt
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK" > /tmp/zipalign-verify.txt
+          tail -3 /tmp/zipalign-verify.txt
+
+      - name: Write release notes
+        run: |
+          cat > /tmp/release-notes.md <<'NOTES'
+          CloudX WARP NEO 0.1.5 Android release.
+
+          - Fixed direct WARP startup by replacing removed sing-box TUN `inet4_address`/`inet6_address` fields with the supported `address` list.
+          - Reality proxies without an `fp` parameter now receive the required default uTLS `chrome` fingerprint.
+          - Fixed standard Base64 subscription decoding; `alirewa`, `dabao`, and `pawdroid` no longer collapse to zero proxies because of `/` characters.
+          - Migrated the removed `0xradikal` subscription URL to the current verified list.
+          - Added regression tests for TUN schema, Reality defaults, Base64 alphabets, and subscription URL migration.
+          - APK Signature Scheme v2/v3 verified with Android apksigner.
+
+          Important: this release uses a new signing key. Uninstall the previous app before installing v0.1.5; Android will not allow an in-place update, and uninstalling clears local app data.
+
+          APK SHA-256: 06ea5802231b9bc8a7ac4c95205b05419e820860366ae81a41e9c7f590a9b3f2
+          Signing certificate SHA-256: 892435aaaef4503a8943f7e44657de43d4b20cab7738bf5163e02de3d5b08e72
+          NOTES
+
+      - name: Upload APK and checksum
+        run: |
+          gh release upload v0.1.5 /tmp/CloudX-Flare-v0.1.5.apk /tmp/SHA256SUMS --clobber
+          gh release view v0.1.5 --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.state)"'
+
+      - name: Publish release
+        run: gh release edit v0.1.5 --draft=false
