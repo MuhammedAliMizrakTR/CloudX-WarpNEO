@@ -14,10 +14,11 @@ No-root Android uygulaması: **WARP/WireGuard çıkışı + ücretsiz subscripti
 
 1. **WARP** sekmesinden *Yeni WARP profili oluştur* seçeneğiyle hesapsız Cloudflare consumer kaydı yapın.
 2. **Abonelikler** sekmesinden önerilen ücretsiz GitHub kaynaklarından birini ekleyin.
-3. **Proxy'ler** sekmesinde ülke/bayrak filtresini kullanın. WARP UDP taşıdığı için yalnızca UDP-capable proxy'ler seçilebilir.
-4. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
+3. **Proxy'ler** sekmesinde ülke/bayrak ve sağlık filtrelerini kullanın. Yenileme; abonelikleri paralel indirir, ülkeleri toplu IP sorgularıyla çözer, ham TCP gecikmesini ve gerçek HTTP URL erişimini test eder.
+4. Sağlıklı proxy'ler URL gecikmesine göre en üstte sıralanır. Bağlanamayanlar kırmızı gösterilir, varsayılan olarak gizlenir ve seçilemez. İstediğinizde *Bağlanamayanları gizle* anahtarını kapatarak bunları listenin altında inceleyebilirsiniz.
+5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
 
-İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra IP coğrafyasından çözülür.
+İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. URL testi Mihomo/MikuBox'ta yaygın kullanılan `http://www.gstatic.com/generate_204` hedefine yapılır. Akış 55 saniyelik toplam bütçeyle çalışır; ağ yavaşsa test edilemeyen kayıtlar *test edilmemiş* olarak işaretlenir.
 
 ## Mimari
 
@@ -28,7 +29,7 @@ uygulama paketleri
        │
   sing-box / libbox
        │
-  WARP WireGuard outbound
+  WARP WireGuard endpoint (warp-out)
        │ detour: exit-proxy
   seçilen UDP-capable proxy
        │
@@ -44,9 +45,10 @@ Gereksinimler: JDK 17, Go 1.26+, Android SDK 37.1 (`platforms;android-37.1`), Bu
 `.github/workflows/android-apk.yml` tüm adımları çalıştırır:
 
 1. `SagerNet/sing-box` v1.14.7 kaynağını klonlar.
-2. SagerNet gomobile ile `android/app/libs/libbox.aar` üretir.
-3. Gradle wrapper ile `assembleRelease` çalıştırır.
-4. APK'yı artifact olarak yükler.
+2. Endpoint ve URL-test fixture'larını resmi `sing-box check` ile doğrular.
+3. SagerNet gomobile ile `android/app/libs/libbox.aar` üretir.
+4. Gradle wrapper ile `testDebugUnitTest assembleRelease` çalıştırır.
+5. APK'yı artifact olarak yükler.
 
 Yerel imza için (anahtar Git'e eklenmez):
 
@@ -57,9 +59,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.1.apk \
+  --out dist/CloudX-Flare-v0.1.2.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.1.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.2.apk
 ```
 
 ## İmza

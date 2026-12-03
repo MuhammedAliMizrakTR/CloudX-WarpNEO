@@ -7,6 +7,7 @@ import com.neo.mualiy.larp.flare.data.CloudflareApi
 import com.neo.mualiy.larp.flare.data.Crypto
 import com.neo.mualiy.larp.flare.data.ProfileStore
 import com.neo.mualiy.larp.flare.data.ProxyEntry
+import com.neo.mualiy.larp.flare.data.ProxyHealth
 import com.neo.mualiy.larp.flare.data.SingBoxConfig
 import com.neo.mualiy.larp.flare.data.SubParser
 import com.neo.mualiy.larp.flare.data.Subscription
@@ -15,6 +16,7 @@ import com.neo.mualiy.larp.flare.data.VpnState
 import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.vpn.VpnController
 import com.neo.mualiy.larp.flare.vpn.VpnRuntime
+import com.neo.mualiy.larp.flare.vpn.ProxyUrlTester
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class FlareUiState(
     val profiles: List<WarpProfile> = emptyList(),
@@ -36,6 +39,7 @@ data class FlareUiState(
     val selectedProxy: ProxyEntry? = null,
     val busy: Boolean = false,
     val loadingProxies: Boolean = false,
+    val progress: String = "",
     val message: String = "",
     val registrationEnabled: Boolean = true,
 )
@@ -111,7 +115,7 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     fun exportWg(profile: WarpProfile): String = buildString {
         appendLine("[Interface]")
         appendLine("PrivateKey = ${profile.privateKey}")
-        appendLine("Address = ${profile.addressV4}, ${profile.addressV6}")
+        appendLine("Address = ${profile.wireGuardAddresses().joinToString(", ")}")
         appendLine("DNS = 1.1.1.1")
         appendLine()
         appendLine("[Peer]")
@@ -153,46 +157,110 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshSubscriptions() {
         if (_ui.value.loadingProxies) return
-        _ui.update { it.copy(loadingProxies = true, message = "Abonelikler indiriliyor…") }
+        if (VpnRuntime.status.value.state == VpnState.CONNECTED ||
+            VpnRuntime.status.value.state == VpnState.CONNECTING) {
+            _ui.update { it.copy(message = "Test için önce VPN'yi durdur") }
+            return
+        }
+        _ui.update { it.copy(loadingProxies = true, progress = "Abonelikler paralel indiriliyor…",
+            message = "Abonelikler indiriliyor…") }
         viewModelScope.launch {
+            val started = System.nanoTime()
+            val deadline = started + 55_000_000_000L
+            val failures = java.util.concurrent.atomic.AtomicInteger(0)
             try {
-                val entries = withContext(Dispatchers.IO) {
+                val fetched = withTimeoutOrNull(16_000) {
                     coroutineScope {
-                        SubscriptionStore.all().map { sub ->
-                            async {
-                                runCatching { SubParser.parseSubscription(SubParser.fetch(sub.url)) }
-                                    .onSuccess { withContext(Dispatchers.IO) {
-                                        SubscriptionStore.markFetched(sub.name, it.size)
-                                    } }.getOrDefault(emptyList())
+                        val subscriptions = SubscriptionStore.all()
+                        val gate = Semaphore(8)
+                        subscriptions.map { sub -> async {
+                            gate.withPermit {
+                                val result = runCatching {
+                                    val text = SubParser.fetch(sub.url)
+                                    withContext(Dispatchers.Default) {
+                                        SubParser.parseSubscription(text)
+                                    }
+                                }
+                                result.onSuccess { entries ->
+                                    entries.forEach { it.source = sub.name }
+                                    SubscriptionStore.markFetched(sub.name, entries.size)
+                                }.onFailure { error ->
+                                    failures.incrementAndGet()
+                                    SubscriptionStore.markFailed(sub.name,
+                                        error.message ?: "Abonelik indirilemedi")
+                                }
+                                result.getOrElse { _ui.value.proxies.filter { it.source == sub.name } }
                             }
                         }.awaitAll().flatten()
-                    }.distinctBy { Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password }) }
+                    }
                 }
-                val located = withContext(Dispatchers.IO) { SubParser.locateMissing(entries) }
-                _ui.update { it.copy(proxies = entries, message =
-                    "${entries.size} proxy yüklendi" + if (located > 0) " · $located ülke IP'den çözüldü" else "") }
+                val entries = (fetched ?: _ui.value.proxies).distinctBy {
+                    Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password })
+                }
+                _ui.update { it.copy(proxies = entries,
+                    progress = "${entries.size} proxy · ülkeler belirleniyor…") }
                 reload()
+
+                val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+                val located = if (remainingMs > 3_000) withContext(Dispatchers.IO) {
+                    SubParser.locateMissing(entries, timeoutMs = minOf(10_000, remainingMs / 3))
+                } else 0
+                _ui.update { it.copy(proxies = entries.toList(),
+                    progress = "Ham gecikme ve gerçek URL testleri…") }
+
+                val healthy = withContext(Dispatchers.IO) {
+                    ProxyUrlTester.test(getApplication(), entries, deadline) {
+                        _ui.update { state -> state.copy(proxies = entries.toList(),
+                            progress = "URL testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
+                    }
+                }
+                val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
+                val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
+                _ui.update { it.copy(proxies = entries.toList(), message =
+                    "${entries.size} proxy · $healthy sağlıklı · $unhealthy bağlanamıyor" +
+                    (if (located > 0) " · $located ülke IP'den çözüldü" else "") +
+                    (if (failures.get() > 0) " · ${failures.get()} abonelik hatası" else "") +
+                    (if (unknown > 0) " · $unknown test edilmedi" else "")) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(message = "Abonelik/test işlemi başarısız: ${e.message ?: "ağ hatası"}") }
             } finally {
-                _ui.update { it.copy(loadingProxies = false) }
+                _ui.update { it.copy(loadingProxies = false, progress = "") }
             }
         }
     }
 
     fun testProxies() {
         if (_ui.value.loadingProxies) return
-        _ui.update { it.copy(loadingProxies = true, message = "Uygun proxy'ler test ediliyor…") }
+        if (_ui.value.proxies.isEmpty()) return
+        if (VpnRuntime.status.value.state == VpnState.CONNECTED ||
+            VpnRuntime.status.value.state == VpnState.CONNECTING) {
+            _ui.update { it.copy(message = "Test için önce VPN'yi durdur") }
+            return
+        }
+        val entries = _ui.value.proxies.map { it.copy() }
+        entries.forEach {
+            it.health = ProxyHealth.UNKNOWN
+            it.healthDetail = ""; it.urlLatencyMs = 0.0
+        }
+        _ui.update { it.copy(proxies = entries, loadingProxies = true,
+            progress = "Ham gecikme ve gerçek URL testleri…", message = "Proxy'ler test ediliyor…") }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    val targets = _ui.value.proxies.filter { it.udpCapable }.take(120)
-                    val gate = Semaphore(24)
-                    coroutineScope {
-                        targets.map { p -> async { gate.withPermit { SubParser.checkAlive(p) } } }
-                            .awaitAll()
+                val healthy = withContext(Dispatchers.IO) {
+                    ProxyUrlTester.test(getApplication(), entries,
+                        System.nanoTime() + 50_000_000_000L) {
+                        _ui.update { state -> state.copy(proxies = entries.toList(),
+                            progress = "URL testi · ${entries.count { it.health == ProxyHealth.HEALTHY }} sağlıklı") }
                     }
                 }
-                _ui.update { it.copy(message = "Bağlantı testi tamamlandı") }
-            } finally { _ui.update { it.copy(loadingProxies = false) } }
+                val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
+                _ui.update { it.copy(proxies = entries.toList(),
+                    message = "Test tamamlandı · $healthy sağlıklı · $unhealthy bağlanamıyor") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(message = "Proxy testi başarısız: ${e.message ?: "bilinmeyen hata"}") }
+            } finally {
+                _ui.update { it.copy(loadingProxies = false, progress = "") }
+            }
         }
     }
 
@@ -202,8 +270,12 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(message = "Çıkışı değiştirmek için önce VPN'yi durdur") }
             return
         }
-        if (proxy != null && !proxy.udpCapable) {
-            _ui.update { it.copy(message = "${proxy.scheme.uppercase()} çıkışı WARP'ın UDP trafiğini taşıyamaz; UDP-capable bir proxy seç") }
+        if (proxy != null && proxy.health == ProxyHealth.UNHEALTHY) {
+            _ui.update { it.copy(message = "Bu proxy bağlanamıyor: ${proxy.healthDetail.ifBlank { "URL testi başarısız" }}") }
+            return
+        }
+        if (proxy != null && !proxy.selectable) {
+            _ui.update { it.copy(message = "${proxy.scheme.uppercase()} çıkışı WARP'ın UDP trafiğini taşıyamaz veya desteklenmiyor; UDP-capable bir proxy seç") }
             return
         }
         viewModelScope.launch {
@@ -216,6 +288,10 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect() {
+        if (_ui.value.loadingProxies) {
+            _ui.update { it.copy(message = "Proxy testleri bitince VPN'yi başlat") }
+            return
+        }
         viewModelScope.launch {
             try { VpnController.start(getApplication()) }
             catch (e: Exception) { VpnRuntime.report(VpnState.ERROR, e.message.orEmpty()) }

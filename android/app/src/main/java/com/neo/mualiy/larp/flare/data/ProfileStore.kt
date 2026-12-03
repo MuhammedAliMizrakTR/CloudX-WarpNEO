@@ -70,7 +70,7 @@ object ProfileStore {
         val endpoint = EndpointParser.parse(field("Endpoint"))
         val profile = WarpProfile(
             id = java.util.UUID.randomUUID().toString().take(12),
-            name = name.ifBlank { "ice-aktarilan" },
+            name = name.ifBlank { "içe aktarılan" },
             privateKey = field("PrivateKey"),
             addressV4 = addresses.firstOrNull { it.contains('.') } ?: "172.16.0.2/32",
             addressV6 = addresses.firstOrNull { it.contains(':') } ?: "2606:4700:110::1/128",

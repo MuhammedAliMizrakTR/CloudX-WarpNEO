@@ -8,6 +8,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -85,25 +86,57 @@ object SubParser {
 
     // --- çekme -----------------------------------------------------------
 
-    suspend fun fetch(url: String, timeoutMs: Int = 25_000): String =
+    private const val MAX_SUBSCRIPTION_BYTES = 8 * 1024 * 1024
+
+    suspend fun fetch(url: String, timeoutMs: Int = 12_000): String =
         withContext(Dispatchers.IO) {
             val conn = URL(normalizeUrl(url)).openConnection() as HttpURLConnection
             try {
-                conn.connectTimeout = timeoutMs
+                conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1")
-                conn.setRequestProperty("Accept", "*/*")
-                conn.setRequestProperty("Accept-Encoding", "identity")
-                if (conn.responseCode !in 200..299) {
-                    error("Abonelik sunucusu HTTP ${conn.responseCode} döndü")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
+                conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
+                conn.setRequestProperty("Accept-Encoding", "gzip")
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val detail = conn.errorStream?.bufferedReader()?.use { it.readText() }
+                        .orEmpty().replace(Regex("\\s+"), " ").take(120)
+                    error("HTTP $code" + if (detail.isBlank()) "" else " · $detail")
                 }
-                val bytes = conn.inputStream.use { it.readBytes() }
-                val text = String(bytes, StandardCharsets.UTF_8)
-                // Bazı sunucular yanlışlıkla gzip döndürür.
-                if (bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
-                    GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
-                } else text
+                val raw = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (out.size() + count > MAX_SUBSCRIPTION_BYTES)
+                            error("Abonelik 8 MB sınırını aşıyor")
+                        out.write(buffer, 0, count)
+                    }
+                    out.toByteArray()
+                }
+                val bytes = if (raw.size > 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) {
+                    GZIPInputStream(raw.inputStream()).use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (out.size() + count > MAX_SUBSCRIPTION_BYTES)
+                                error("Açılan abonelik 8 MB sınırını aşıyor")
+                            out.write(buffer, 0, count)
+                        }
+                        out.toByteArray()
+                    }
+                } else raw
+                val charset = conn.contentType?.let { type ->
+                    Regex("charset=([^; ]+)", RegexOption.IGNORE_CASE).find(type)
+                        ?.groupValues?.get(1)?.let { runCatching {
+                            java.nio.charset.Charset.forName(it.trim('"', '\''))
+                        }.getOrNull() }
+                } ?: StandardCharsets.UTF_8
+                String(bytes, charset)
             } finally {
                 conn.disconnect()
             }
@@ -251,6 +284,26 @@ object SubParser {
             val decoded = decodeBase64Fuzzy(rest)?.let { String(it, StandardCharsets.UTF_8) }
             if (decoded != null && '@' in decoded) rest = decoded
         }
+        if (scheme == "vmess") {
+            val decoded = decodeBase64Fuzzy(rest) ?: return null
+            val o = runCatching { JSONObject(String(decoded, StandardCharsets.UTF_8)) }.getOrNull()
+                ?: return null
+            val vmessName = o.optString("ps", name)
+            return ProxyEntry(
+                scheme = scheme, name = vmessName,
+                host = o.optString("add").trim().trim('[', ']'),
+                port = o.optString("port").toIntOrNull()?.takeIf { it in 1..65535 } ?: return null,
+                uuid = o.optString("id"), method = o.optString("scy", "auto"),
+                params = buildMap {
+                    put("type", o.optString("net", "tcp"))
+                    put("host", o.optString("host")); put("path", o.optString("path"))
+                    put("security", o.optString("tls")); put("sni", o.optString("sni"))
+                    o.optString("alpn").takeIf { it.isNotBlank() }?.let { put("alpn", it) }
+                    o.optString("fp").takeIf { it.isNotBlank() }?.let { put("fingerprint", it) }
+                },
+                country = guessCountry(vmessName), raw = text,
+            )
+        }
         val at = rest.lastIndexOf('@')
         val userinfo = if (at >= 0) rest.substring(0, at) else ""
         val authority = if (at >= 0) rest.substring(at + 1) else rest
@@ -260,34 +313,19 @@ object SubParser {
             val close = authority.indexOf(']')
             if (close < 0) return null
             host = authority.substring(1, close)
-            port = authority.substring(close + 1).removePrefix(":").toIntOrNull() ?: return null
+            port = authority.substring(close + 1).removePrefix(":").toIntOrNull()
+                ?.takeIf { it in 1..65535 } ?: return null
         } else {
             val colon = authority.lastIndexOf(':')
             if (colon < 0) return null
             host = authority.substring(0, colon)
-            port = authority.substring(colon + 1).toIntOrNull() ?: return null
+            port = authority.substring(colon + 1).toIntOrNull()
+                ?.takeIf { it in 1..65535 } ?: return null
         }
         var uuid = unquote(userinfo.substringBefore(':', userinfo))
         var password = if (':' in userinfo) unquote(userinfo.substringAfter(':')) else ""
         var method = ""
         when (scheme) {
-            "vmess" -> {
-                // vmess://base64(JSON) biçimi: authority yoktur, tüm gövde JSON'dur.
-                val jsonText = String(Base64.decode(rest, Base64.DEFAULT), StandardCharsets.UTF_8)
-                val o = JSONObject(jsonText)
-                return ProxyEntry(
-                    scheme = scheme, name = o.optString("ps", name),
-                    host = o.optString("add"), port = o.optString("port").toIntOrNull() ?: 443,
-                    uuid = o.optString("id"),
-                    method = o.optString("scy", "auto"),
-                    params = buildMap {
-                        put("type", o.optString("net", "tcp"))
-                        put("host", o.optString("host")); put("path", o.optString("path"))
-                        put("security", o.optString("tls")); put("sni", o.optString("sni"))
-                    },
-                    country = guessCountry(o.optString("ps", name)), raw = text,
-                )
-            }
             "ss" -> {
                 val decoded = decodeBase64Fuzzy(userinfo)
                 if (decoded != null) {
@@ -310,6 +348,7 @@ object SubParser {
             }
             "hysteria2", "hy2", "hysteria" -> { password = unquote(userinfo); uuid = "" }
         }
+        if (host.isBlank()) return null
         val entry = ProxyEntry(
             scheme = scheme, name = name, host = host, port = port,
             uuid = uuid, password = password, method = method, params = params,
@@ -376,7 +415,7 @@ object SubParser {
         return blocks.mapNotNull { fields ->
             val type = fields["type"]?.lowercase() ?: return@mapNotNull null
             val host = fields["server"] ?: return@mapNotNull null
-            val port = fields["port"]?.toIntOrNull() ?: return@mapNotNull null
+            val port = fields["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return@mapNotNull null
             val n = fields["name"].orEmpty()
             val params = mutableMapOf(
                 "type" to (fields["network"] ?: "tcp"),
@@ -386,6 +425,15 @@ object SubParser {
             fields["flow"]?.let { params["flow"] = it }
             fields["alpn"]?.let { params["alpn"] = it }
             fields["congestion-controller"]?.let { params["congestion_control"] = it }
+            fields["fingerprint"]?.let { params["fingerprint"] = it }
+            fields["public-key"]?.let { params["pbk"] = it }
+            fields["short-id"]?.let { params["sid"] = it }
+            fields["packet-encoding"]?.let { params["packet_encoding"] = it }
+            fields["skip-cert-verify"]?.let { params["allow_insecure"] = it }
+            fields["reality-opts"]?.let { opts ->
+                Regex("public-key=(\\S+)").find(opts)?.groupValues?.get(1)?.let { params["pbk"] = it }
+                Regex("short-id=(\\S+)").find(opts)?.groupValues?.get(1)?.let { params["sid"] = it }
+            }
             val e = ProxyEntry(
                 scheme = when (type) { "shadowsocks" -> "ss"; else -> type },
                 name = n, host = host, port = port,
@@ -409,30 +457,33 @@ object SubParser {
 
     // --- canlılık + IP coğrafyası ----------------------------------------
 
-    suspend fun checkAlive(entry: ProxyEntry, timeoutMs: Int = 5_000): ProxyEntry =
+    suspend fun checkRaw(entry: ProxyEntry, timeoutMs: Int = 1_800): ProxyEntry =
         withContext(Dispatchers.IO) {
             val start = System.nanoTime()
             try {
-                val addr = InetSocketAddress(entry.host, entry.port)
-                val socket = java.net.Socket()
-                socket.connect(addr, timeoutMs)
-                socket.soTimeout = timeoutMs
-                socket.close()
+                java.net.Socket().use { socket ->
+                    socket.connect(InetSocketAddress(entry.host, entry.port), timeoutMs)
+                }
                 entry.alive = true
                 entry.rttMs = (System.nanoTime() - start) / 1_000_000.0
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 entry.alive = false
+                entry.rttMs = 0.0
             }
+            entry.checkedAt = System.currentTimeMillis()
             entry
         }
+
+    suspend fun checkAlive(entry: ProxyEntry, timeoutMs: Int = 5_000): ProxyEntry =
+        checkRaw(entry, timeoutMs)
 
     private fun httpText(url: String, timeoutMs: Int): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         return try {
-            conn.connectTimeout = timeoutMs
+            conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.1")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -441,14 +492,67 @@ object SubParser {
         }
     }
 
+    private fun postJson(url: String, body: String, timeoutMs: Int): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        return try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = minOf(timeoutMs, 3_000)
+            conn.readTimeout = timeoutMs
+            conn.doOutput = true
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.2")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) "" else
+                conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 100 IP'lik HTTPS batch sorgusu; yanıt IP -> ülke şeklindedir. */
+    private fun geoBatch(ips: List<String>, timeoutMs: Int): Map<String, String> {
+        val request = org.json.JSONArray().apply { ips.forEach { put(it) } }.toString()
+        val countryIs = runCatching {
+            val array = org.json.JSONArray(postJson("https://api.country.is/", request, timeoutMs))
+            buildMap {
+                for (i in 0 until array.length()) {
+                    val row = array.optJSONObject(i) ?: continue
+                    val code = normalizeCountryCode(row.optString("country"))
+                    val ip = row.optString("ip")
+                    if (code.isNotBlank() && ip.isNotBlank()) put(ip, code)
+                }
+            }
+        }.getOrDefault(emptyMap())
+        if (countryIs.size == ips.size) return countryIs
+
+        // country.is ulaşılamazsa ücretsiz ip-api batch yedeği (en fazla 15 istek/dk).
+        val fallback = runCatching {
+            val array = org.json.JSONArray(postJson(
+                "http://ip-api.com/batch?fields=status,query,countryCode", request, timeoutMs))
+            buildMap {
+                for (i in 0 until array.length()) {
+                    val row = array.optJSONObject(i) ?: continue
+                    if (row.optString("status") != "success") continue
+                    val code = normalizeCountryCode(row.optString("countryCode"))
+                    val ip = row.optString("query")
+                    if (code.isNotBlank() && ip.isNotBlank()) put(ip, code)
+                }
+            }
+        }.getOrDefault(emptyMap())
+        return countryIs + fallback
+    }
+
     private fun geoIp(ip: String, timeoutMs: Int): String {
         val providers: List<Pair<String, (String) -> String>> = listOf(
             "https://ipwho.is/$ip?fields=country_code" to
                 { text -> JSONObject(text).optString("country_code") },
             "https://ipapi.co/$ip/country/" to
                 { text -> text.trim() },
-            "http://ip-api.com/json/$ip?fields=countryCode" to
-                { text -> JSONObject(text).optString("countryCode") },
+            "http://ip-api.com/json/$ip?fields=status,countryCode" to
+                { text -> if (JSONObject(text).optString("status") == "success")
+                    JSONObject(text).optString("countryCode") else "" },
         )
         for ((url, parse) in providers) {
             val code = runCatching { parse(httpText(url, timeoutMs)) }.getOrDefault("")
@@ -458,29 +562,67 @@ object SubParser {
         return ""
     }
 
-    suspend fun locateMissing(entries: List<ProxyEntry>, limit: Int = Int.MAX_VALUE): Int =
-        coroutineScope {
-            val targets = entries.filter { normalizeCountryCode(it.country).isBlank() }
-                .take(limit.coerceAtLeast(0))
-            val gate = Semaphore(12)
-            val cache = ConcurrentHashMap<String, String>()
-            targets.map { entry ->
-                async(Dispatchers.IO) {
-                    gate.withPermit {
-                        val ip = try {
-                            java.net.InetAddress.getByName(entry.host).hostAddress.orEmpty()
-                        } catch (_: Exception) { "" }
-                        if (ip.isBlank()) "" else cache[ip] ?: geoIp(ip, 6_000).also { code ->
-                            if (code.isNotBlank()) cache[ip] = code
+    suspend fun locateMissing(entries: List<ProxyEntry>, limit: Int = Int.MAX_VALUE,
+                              timeoutMs: Int = 12_000): Int {
+        var count = 0
+        withTimeoutOrNull(timeoutMs.toLong()) {
+            coroutineScope {
+                val targets = entries.filter { normalizeCountryCode(it.country).isBlank() }
+                    .take(limit.coerceAtLeast(0))
+                if (targets.isEmpty()) return@coroutineScope
+                val cached = SubscriptionStore.countryCache()
+                val resolved = ConcurrentHashMap<ProxyEntry, String>()
+                val dnsGate = Semaphore(64)
+                targets.map { entry -> async(Dispatchers.IO) {
+                    dnsGate.withPermit {
+                        val ip = runCatching { java.net.InetAddress.getByName(entry.host).hostAddress }
+                            .getOrNull().orEmpty()
+                        if (ip.isNotBlank()) resolved[entry] = ip
+                    }
+                } }.awaitAll()
+
+                val byIp = LinkedHashMap<String, MutableList<ProxyEntry>>()
+                targets.forEach { entry ->
+                    val ip = resolved[entry] ?: return@forEach
+                    if (ip.isNotBlank()) byIp.getOrPut(ip) { mutableListOf() }.add(entry)
+                }
+                val located = mutableMapOf<String, String>()
+                located.putAll(cached)
+
+                fun applyLocated() {
+                    byIp.forEach { (ip, proxies) ->
+                        val code = located[ip].orEmpty()
+                        if (code.isNotBlank()) proxies.forEach { entry ->
+                            if (normalizeCountryCode(entry.country).isBlank()) {
+                                entry.country = code
+                                entry.geoGuessed = true
+                                count++
+                            }
                         }
                     }
                 }
-            }.awaitAll().forEachIndexed { index, code ->
-                if (code.isNotBlank()) {
-                    targets[index].country = code
-                    targets[index].geoGuessed = true
+
+                applyLocated()
+                val pending = byIp.keys.filter { located[it].isNullOrBlank() }.toList()
+                pending.chunked(100).forEach { batch ->
+                    val result = geoBatch(batch, minOf(4_000, timeoutMs))
+                    located.putAll(result)
+                    applyLocated()
+                    SubscriptionStore.cacheCountries(result)
                 }
+
+                // Batch sağlayıcısının bilmediği IP'ler için sınırlı paralel yedek.
+                val unresolved = pending.filter { located[it].isNullOrBlank() }
+                val gate = Semaphore(16)
+                unresolved.map { ip -> async(Dispatchers.IO) {
+                    gate.withPermit {
+                        geoIp(ip, 2_500).takeIf { it.isNotBlank() }?.let { located[ip] = it }
+                    }
+                } }.awaitAll()
+                applyLocated()
+                SubscriptionStore.cacheCountries(located)
             }
-            targets.count { it.geoGuessed }
         }
+        return count
+    }
 }

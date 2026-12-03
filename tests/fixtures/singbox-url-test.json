@@ -1,0 +1,45 @@
+{
+  "log": {
+    "level": "error"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "server": "1.1.1.1"
+      }
+    ]
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "test-in-0",
+      "listen": "127.0.0.1",
+      "listen_port": 19001
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    },
+    {
+      "type": "socks",
+      "tag": "test-out-0",
+      "server": "192.0.2.10",
+      "server_port": 1080,
+      "version": "5"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "inbound": [
+          "test-in-0"
+        ],
+        "outbound": "test-out-0"
+      }
+    ],
+    "final": "direct"
+  }
+}

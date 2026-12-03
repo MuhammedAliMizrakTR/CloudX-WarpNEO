@@ -69,8 +69,19 @@ class ExportTestCase(unittest.TestCase):
                          ["172.16.0.2/32", "2606:4700:110:aaaa::1/128"])
         self.assertNotIn("server", warp)
         self.assertEqual(config["route"]["final"], "warp-out")
-        self.assertEqual(config["dns"]["servers"][0]["detour"], "warp-out")
+        warp_dns = next(server for server in config["dns"]["servers"]
+                        if server.get("tag") == "warp-dns")
+        self.assertEqual(warp_dns["detour"], "warp-out")
+        self.assertEqual(config["dns"]["servers"][0]["detour"], "direct")
+        self.assertIn({"type": "direct", "tag": "direct"}, config["outbounds"])
         self.assertEqual(config["inbounds"][0]["type"], "tun")
+
+    def test_singbox_normalizes_bare_interface_addresses(self):
+        self.record.profile.address_v4 = "172.16.0.2"
+        self.record.profile.address_v6 = "2606:4700:110::1"
+        config = json.loads(export(self.record, "singbox", ExportOptions()))
+        self.assertEqual(config["endpoints"][0]["address"],
+                         ["172.16.0.2/32", "2606:4700:110::1/128"])
 
     def test_singbox_with_proxy_chain(self):
         text = export(self.record, "singbox",
@@ -78,7 +89,8 @@ class ExportTestCase(unittest.TestCase):
                                     exit_country="DE"))
         config = json.loads(text)
         self.assertEqual(config["endpoints"][0]["detour"], "exit-proxy")
-        socks = config["outbounds"][0]
+        socks = next(outbound for outbound in config["outbounds"]
+                     if outbound.get("tag") == "exit-proxy")
         self.assertEqual(socks["type"], "socks")
         self.assertEqual(socks["server"], "10.9.8.7")
         self.assertEqual(socks["server_port"], 1080)

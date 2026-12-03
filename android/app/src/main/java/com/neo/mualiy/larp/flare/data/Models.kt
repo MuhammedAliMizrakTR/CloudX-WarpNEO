@@ -8,6 +8,18 @@ fun normalizeCountryCode(code: String): String {
     return if (normalized.length == 2 && normalized in Locale.getISOCountries()) normalized else ""
 }
 
+private fun cidrAddress(value: String, prefix: Int, fallback: String): String {
+    val address = value.trim().substringBefore('%')
+    if (address.isBlank()) return fallback
+    val base = address.substringBefore('/')
+    if (base.isBlank()) return fallback
+    val supplied = address.substringAfter('/', "").toIntOrNull()
+    val mask = supplied?.takeIf { it in 0..prefix } ?: prefix
+    return "$base/$mask"
+}
+
+enum class ProxyHealth { UNKNOWN, CHECKING, HEALTHY, UNHEALTHY, UNSUPPORTED }
+
 data class WarpProfile(
     val id: String,
     val name: String,
@@ -22,6 +34,14 @@ data class WarpProfile(
     val license: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 ) {
+    /** sing-box WireGuard endpoint'leri netip.Prefix ister; çıplak IP'yi /32 veya /128 yapar. */
+    fun interfaceV4(): String = cidrAddress(addressV4, 32, "172.16.0.2/32")
+    fun interfaceV6(): String = cidrAddress(addressV6, 128, "2606:4700:110::1/128")
+    fun wireGuardAddresses(): List<String> = listOfNotNull(
+        interfaceV4().takeIf { addressV4.isNotBlank() },
+        interfaceV6().takeIf { addressV6.isNotBlank() },
+    ).ifEmpty { listOf(interfaceV4()) }
+
     fun endpoint(): String {
         val parsed = EndpointParser.parse(endpointHost, endpointPort)
         return if (parsed.host.contains(':')) "[${parsed.host}]:${parsed.port}"
@@ -30,7 +50,7 @@ data class WarpProfile(
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("private_key", privateKey)
-        put("address_v4", addressV4); put("address_v6", addressV6)
+        put("address_v4", interfaceV4()); put("address_v6", interfaceV6())
         put("peer_public_key", peerPublicKey); put("endpoint_host", endpointHost)
         put("endpoint_port", endpointPort); put("device_id", deviceId)
         put("token", token); put("license", license); put("created_at", createdAt)
@@ -62,16 +82,38 @@ data class ProxyEntry(
     var country: String = "",
     var alive: Boolean? = null,
     var rttMs: Double = 0.0,
+    var urlLatencyMs: Double = 0.0,
+    var health: ProxyHealth = ProxyHealth.UNKNOWN,
+    var healthDetail: String = "",
+    var checkedAt: Long = 0L,
     var geoGuessed: Boolean = false,
+    var source: String = "",
     val raw: String = "",
 ) {
     val udpCapable: Boolean
         get() = when (scheme.lowercase()) {
             "socks5", "socks5h", "socks", "ss", "hysteria2", "hy2",
             "hysteria", "tuic" -> true
-            "vless" -> (params["flow"] ?: "").contains("xudp", true)
+            "vless" -> (params["flow"] ?: "").contains("xudp", true) ||
+                (params["packet_encoding"] ?: "").contains("xudp", true)
             else -> false
         }
+
+    val selectable: Boolean
+        get() = udpCapable && health != ProxyHealth.UNHEALTHY &&
+            health != ProxyHealth.UNSUPPORTED
+
+    val sortRank: Int
+        get() = when {
+            !udpCapable || health == ProxyHealth.UNSUPPORTED -> 4
+            health == ProxyHealth.UNHEALTHY -> 3
+            health == ProxyHealth.CHECKING -> 2
+            health == ProxyHealth.HEALTHY -> 0
+            else -> 1
+        }
+
+    val latencyMs: Double
+        get() = if (urlLatencyMs > 0) urlLatencyMs else rttMs
 
     val label: String
         get() {
@@ -84,6 +126,9 @@ data class ProxyEntry(
         put("scheme", scheme); put("name", name); put("host", host); put("port", port)
         put("uuid", uuid); put("password", password); put("method", method)
         put("params", JSONObject(params)); put("country", country); put("raw", raw)
+        put("source", source); put("url_latency_ms", urlLatencyMs)
+        put("health", health.name); put("health_detail", healthDetail)
+        put("checked_at", checkedAt)
     }
 
     companion object {
@@ -97,6 +142,10 @@ data class ProxyEntry(
                 uuid = o.optString("uuid"), password = o.optString("password"),
                 method = o.optString("method"), params = params,
                 country = o.optString("country"), raw = o.optString("raw"),
+                source = o.optString("source"), urlLatencyMs = o.optDouble("url_latency_ms", 0.0),
+                health = runCatching { ProxyHealth.valueOf(o.optString("health")) }
+                    .getOrDefault(ProxyHealth.UNKNOWN),
+                healthDetail = o.optString("health_detail"), checkedAt = o.optLong("checked_at"),
             )
         }
 
@@ -112,10 +161,12 @@ data class Subscription(
     val added: Long = System.currentTimeMillis(),
     var lastFetch: Long = 0L,
     var count: Int = 0,
+    var lastError: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name); put("url", url); put("original", original)
         put("added", added); put("last_fetch", lastFetch); put("count", count)
+        put("last_error", lastError)
     }
 
     companion object {
@@ -123,6 +174,7 @@ data class Subscription(
             name = o.optString("name"), url = o.optString("url"),
             original = o.optString("original"), added = o.optLong("added"),
             lastFetch = o.optLong("last_fetch"), count = o.optInt("count"),
+            lastError = o.optString("last_error"),
         )
     }
 }

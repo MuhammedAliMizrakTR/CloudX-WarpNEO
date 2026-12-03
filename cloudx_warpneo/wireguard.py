@@ -15,6 +15,7 @@ Protokol referansi: WireGuard whitepaper + wireguard-go
 from __future__ import annotations
 
 import base64
+import ipaddress
 import os
 import struct
 import time
@@ -82,6 +83,17 @@ def valid_public_key(text: str) -> bool:
         return len(raw) == 32 and raw != bytes(32)
     except Exception:
         return False
+
+
+def normalize_address(value: str, default: str = "") -> str:
+    """WireGuard/sing-box netip.Prefix için çıplak IP'yi CIDR'ye çevirir."""
+    text = str(value or "").strip()
+    if not text:
+        return default
+    try:
+        return str(ipaddress.ip_interface(text))
+    except ValueError:
+        return text
 
 
 def parse_endpoint(host: str, port: int = 2408) -> Tuple[str, int]:
@@ -166,10 +178,10 @@ class WireGuardProfile:
     def addresses(self) -> List[str]:
         out = []
         if self.address_v4:
-            out.append(self.address_v4)
+            out.append(normalize_address(self.address_v4, "172.16.0.2/32"))
         if self.address_v6:
-            out.append(self.address_v6)
-        return out
+            out.append(normalize_address(self.address_v6, "2606:4700:110::1/128"))
+        return out or [normalize_address(self.address_v4, "172.16.0.2/32")]
 
     def endpoint_parts(self) -> Tuple[str, int]:
         return parse_endpoint(self.endpoint_host, self.endpoint_port)

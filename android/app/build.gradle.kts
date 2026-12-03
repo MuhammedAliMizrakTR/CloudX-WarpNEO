@@ -22,8 +22,8 @@ android {
         applicationId = "com.neo.mualiy.larp.flare"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -96,6 +96,9 @@ dependencies {
 
     // GitHub Actions bu AAR'i sing-box kaynağından (gomobile) üretir.
     implementation(files("libs/libbox.aar"))
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

@@ -25,9 +25,7 @@ import com.neo.mualiy.larp.flare.R
 import com.neo.mualiy.larp.flare.data.VpnState
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
-import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.OverrideOptions
-import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.SystemProxyStatus
 import java.io.File
 import java.util.concurrent.Executors
@@ -39,7 +37,6 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         const val EXTRA_CONFIG = "config"
         private const val CHANNEL = "flare-vpn"
         private const val NOTIFICATION_ID = 41
-        @Volatile private var setupDone = false
     }
 
     private var server: CommandServer? = null
@@ -81,7 +78,7 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         worker.execute {
             var created: CommandServer? = null
             try {
-                setupLibbox()
+                LibboxRuntime.ensure(this)
                 created = CommandServer(this, platform)
                 created.start()
                 server = created
@@ -128,19 +125,6 @@ class FlareVpnService : VpnService(), CommandServerHandler {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(NOTIFICATION_ID, notification)
-    }
-
-    private fun setupLibbox() {
-        if (setupDone) return
-        synchronized(FlareVpnService::class.java) {
-            if (setupDone) return
-            Libbox.setup(SetupOptions().apply {
-                basePath = filesDir.path; workingPath = filesDir.path; tempPath = cacheDir.path
-                fixAndroidStack = false; logMaxLines = 500; crashReportSource = "Flare"
-                appVersion = "0.1"; appMarketingVersion = "0.1"
-            })
-            setupDone = true
-        }
     }
 
     @Synchronized

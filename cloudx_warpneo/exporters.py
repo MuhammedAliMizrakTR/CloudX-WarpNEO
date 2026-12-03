@@ -108,7 +108,7 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "reserved": [0, 0, 0],
         }],
     }
-    outbounds: List[Dict[str, Any]] = []
+    outbounds: List[Dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
 
     if options.sub_proxy is not None:
         # Abonelik proxy'si (vless/vmess/trojan/ss/hysteria2/tuic/socks5)
@@ -139,8 +139,13 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
     config: Dict[str, Any] = {
         "log": {"level": options.log_level, "timestamp": True},
         "dns": {
-            "servers": [{"type": "udp", "server": s, "detour": "warp-out"}
-                        for s in dns_servers],
+            "servers": [
+                {"type": "udp", "server": "1.1.1.1", "detour": "direct"},
+                *[{"type": "udp", "tag": "warp-dns" if i == 0 else "warp-dns-%d" % (i + 1),
+                   "server": s, "detour": "warp-out"}
+                  for i, s in enumerate(dns_servers)],
+            ],
+            "final": "warp-dns",
         },
         "inbounds": [{
             "type": "tun",

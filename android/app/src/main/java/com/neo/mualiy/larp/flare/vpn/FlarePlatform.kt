@@ -27,17 +27,20 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 
-class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
-    private val context: Context get() = service
+class FlarePlatform(private val context: Context,
+                    private val service: FlareVpnService? = null) : PlatformInterface {
     private val cm get() = context.getSystemService(ConnectivityManager::class.java)
+    private val currentNetwork: Network?
+        get() = service?.currentNetwork ?: cm.activeNetwork
     private var listener: InterfaceUpdateListener? = null
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
-    override fun autoDetectInterfaceControl(fd: Int) { service.protect(fd) }
+    override fun autoDetectInterfaceControl(fd: Int) { service?.protect(fd) }
 
     override fun openTun(options: TunOptions): Int {
+        val vpn = service ?: error("Bu platformda TUN açılamaz")
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
-        val b = service.Builder().setSession("CloudX Flare").setMtu(options.mtu)
+        val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
             .setBlocking(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
         while (options.inet4Address.hasNext()) {
@@ -71,7 +74,7 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)
         val pfd = b.establish() ?: error("TUN açılamadı")
-        service.tunDescriptor = pfd
+        vpn.tunDescriptor = pfd
         return pfd.fd
     }
 
@@ -167,7 +170,7 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
 
     private fun pushNetwork() {
         val l = listener ?: return
-        val n = service.currentNetwork
+        val n = currentNetwork
         val lp = n?.let { cm.getLinkProperties(it) }
         val name = lp?.interfaceName ?: ""
         val index = name.takeIf { it.isNotBlank() }?.let {
