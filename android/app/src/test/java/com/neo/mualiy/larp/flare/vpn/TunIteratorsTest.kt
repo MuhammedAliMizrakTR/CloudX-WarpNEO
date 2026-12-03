@@ -1,7 +1,7 @@
 package com.neo.mualiy.larp.flare.vpn
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFails
+import org.junit.Assert.fail
 import org.junit.Test
 
 class TunIteratorsTest {
@@ -21,11 +21,15 @@ class TunIteratorsTest {
     @Test
     fun rejectsRunawayIteratorInsteadOfExhaustingHeap() {
         var calls = 0
-        val error = assertFails(IllegalStateException::class.java) {
+        var message: String? = null
+        try {
             drainTunItems(3, "test", { true }, { calls++; "item" }) { }
+            fail("Expected iterator limit failure")
+        } catch (e: IllegalStateException) {
+            message = e.message
         }
 
         assertEquals(3, calls)
-        assertEquals("TUN test siniri asildi (3)", error.message)
+        assertEquals("TUN test siniri asildi (3)", message)
     }
 }
