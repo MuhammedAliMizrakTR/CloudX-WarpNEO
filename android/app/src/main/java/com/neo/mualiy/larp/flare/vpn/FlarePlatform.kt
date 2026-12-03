@@ -27,18 +27,18 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 
-class FlarePlatform(private val context: Context,
-                    private val service: FlareVpnService? = null) : PlatformInterface {
+class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
+    private val context: Context get() = service
     private val cm get() = context.getSystemService(ConnectivityManager::class.java)
     private val currentNetwork: Network?
-        get() = service?.currentNetwork ?: cm.activeNetwork
+        get() = service.currentNetwork
     private var listener: InterfaceUpdateListener? = null
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
-    override fun autoDetectInterfaceControl(fd: Int) { service?.protect(fd) }
+    override fun autoDetectInterfaceControl(fd: Int) { service.protect(fd) }
 
     override fun openTun(options: TunOptions): Int {
-        val vpn = service ?: error("Bu platformda TUN açılamaz")
+        val vpn = service
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
         val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
             .setBlocking(true)

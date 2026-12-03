@@ -22,8 +22,8 @@ android {
         applicationId = "com.neo.mualiy.larp.flare"
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 10
+        versionName = "0.1.9"
         vectorDrawables { useSupportLibrary = true }
     }
 

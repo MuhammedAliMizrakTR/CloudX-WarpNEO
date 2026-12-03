@@ -229,12 +229,16 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
 
     fun testProxies() {
         if (_ui.value.loadingProxies) return
-        if (_ui.value.proxies.isEmpty()) return
         if (VpnRuntime.status.value.state == VpnState.CONNECTED ||
             VpnRuntime.status.value.state == VpnState.CONNECTING) {
             _ui.update { it.copy(message = "Test için önce VPN'yi durdur") }
             return
         }
+        if (ProfileStore.active() == null) {
+            _ui.update { it.copy(message = "TCP testi için önce WARP profili oluştur veya içe aktar. WARP sekmesinden profil ekleyebilirsin.") }
+            return
+        }
+        if (_ui.value.proxies.isEmpty()) return
         val entries = _ui.value.proxies.map { it.copy() }
         entries.forEach {
             it.health = ProxyHealth.UNKNOWN

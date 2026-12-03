@@ -43,7 +43,7 @@ class FlareVpnService : VpnService(), CommandServerHandler {
     var tunDescriptor: ParcelFileDescriptor? = null
     var currentNetwork: Network? = null
     private val worker = Executors.newSingleThreadExecutor()
-    private val platform by lazy { FlarePlatform(this) }
+    private val platform by lazy { FlarePlatform(service = this) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             currentNetwork = network; platform.onNetworkChanged()

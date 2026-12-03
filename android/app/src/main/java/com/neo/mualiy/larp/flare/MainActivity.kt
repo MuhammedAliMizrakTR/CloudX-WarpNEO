@@ -263,7 +263,7 @@ private fun HomeScreen(
                             VpnState.ERROR -> "Bağlantı hatası"
                             else -> "Bağlantı kapalı"
                         }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text(vpn.message.ifBlank { "No-root VPN Service + TUN" },
+                        Text(vpn.message.ifBlank { "WARP tüneli kapalı" },
                             style = MaterialTheme.typography.bodyMedium)
                     }
                 }
@@ -307,21 +307,8 @@ private fun HomeScreen(
                 TextButton(onClick = { onNavigate(Tab.PROFILES) }) { Text("Profili yönet") }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            InfoPill("No-root", Modifier.weight(1f)); InfoPill("Android 7+", Modifier.weight(1f))
-            InfoPill("M3 Expressive", Modifier.weight(1f))
-        }
         Text("CloudX-WarpNEO · sing-box 1.14.7 · API 37 hedefi",
             style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(4.dp))
-    }
-}
-
-@Composable
-private fun InfoPill(text: String, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant) {
-        Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.labelMedium)
     }
 }
 
