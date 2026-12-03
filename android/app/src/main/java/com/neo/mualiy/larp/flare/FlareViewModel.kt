@@ -173,23 +173,27 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                     coroutineScope {
                         val subscriptions = SubscriptionStore.all()
                         val gate = Semaphore(8)
-                        subscriptions.map { sub -> async {
-                            gate.withPermit {
-                                val result = runCatching {
-                                    val text = SubParser.fetch(sub.url)
-                                    withContext(Dispatchers.Default) {
-                                        SubParser.parseSubscription(text)
+                        subscriptions.map { sub ->
+                            async {
+                                gate.withPermit {
+                                    val result = runCatching {
+                                        val text = SubParser.fetch(sub.url)
+                                        withContext(Dispatchers.Default) {
+                                            SubParser.parseSubscription(text)
+                                        }
+                                    }
+                                    result.onSuccess { entries ->
+                                        entries.forEach { it.source = sub.name }
+                                        SubscriptionStore.markFetched(sub.name, entries.size)
+                                    }.onFailure { error ->
+                                        failures.incrementAndGet()
+                                        SubscriptionStore.markFailed(sub.name,
+                                            error.message ?: "Abonelik indirilemedi")
+                                    }
+                                    result.getOrElse {
+                                        _ui.value.proxies.filter { it.source == sub.name }
                                     }
                                 }
-                                result.onSuccess { entries ->
-                                    entries.forEach { it.source = sub.name }
-                                    SubscriptionStore.markFetched(sub.name, entries.size)
-                                }.onFailure { error ->
-                                    failures.incrementAndGet()
-                                    SubscriptionStore.markFailed(sub.name,
-                                        error.message ?: "Abonelik indirilemedi")
-                                }
-                                result.getOrElse { _ui.value.proxies.filter { it.source == sub.name } }
                             }
                         }.awaitAll().flatten()
                     }
