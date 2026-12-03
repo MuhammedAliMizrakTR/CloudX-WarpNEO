@@ -122,7 +122,8 @@ object SingBoxConfig {
         if (scheme in setOf("vless", "vmess", "trojan", "hysteria2", "hy2", "hysteria", "tuic", "https")) {
             out.put("tls", JSONObject().apply {
                 put("enabled", tls); put("server_name", sni)
-                e.params["fingerprint"]?.takeIf { it.isNotBlank() }?.let {
+                (e.params["fingerprint"] ?: e.params["fp"])
+                    ?.takeIf { it.isNotBlank() }?.let {
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", it))
                 }
                 e.params["alpn"]?.split(',', ';')?.map { it.trim() }?.filter { it.isNotBlank() }
