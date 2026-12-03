@@ -114,6 +114,17 @@ jobs:
           if ! ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
             # Birim testi hata ayrıntılarını runner logunda görünür bırak.
             find app/build/test-results/testDebugUnitTest -name '*.xml' -print -exec cat {} \; 2>/dev/null || true
+            python3 - <<'PY' || true
+            import glob
+            import html
+            import xml.etree.ElementTree as ET
+            for path in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+                for case in ET.parse(path).getroot().iter("testcase"):
+                    for failure in case.findall("failure"):
+                        message = failure.get("message") or failure.text or "test failure"
+                        message = html.unescape(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                        print(f"::error::{case.get('classname')}.{case.get('name')}: {message[:3500]}")
+            PY
             # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
             grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
               msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
