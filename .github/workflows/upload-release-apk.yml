@@ -1,0 +1,61 @@
+name: Upload release APK
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - ".github/workflows/upload-release-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MANIFEST_SHA: 277da6a63f5149859b4593cc1e17f9af18df08b7
+      EXPECTED_SHA256: 9612c5ee63e3f0c1446c7fb593ff9c7b5bf392771a338864a6104b99daa9c007
+    steps:
+      - name: Reconstruct signed APK from Git blobs
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$MANIFEST_SHA" --jq '.content' | base64 -d > /tmp/release-apk-manifest.json
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest = json.load(open("/tmp/release-apk-manifest.json"))
+          output = "/tmp/CloudX-Flare-v0.1.0.apk"
+          digest = hashlib.sha256()
+          written = 0
+          with open(output, "wb") as out:
+              for chunk in manifest["chunks"]:
+                  raw = subprocess.check_output([
+                      "gh", "api", f"repos/{repo}/git/blobs/{chunk['sha']}", "--jq", ".content"
+                  ])
+                  data = base64.b64decode(raw)
+                  if len(data) != chunk["size"]:
+                      raise SystemExit("APK chunk size mismatch")
+                  out.write(data)
+                  digest.update(data)
+                  written += len(data)
+          expected = os.environ["EXPECTED_SHA256"]
+          if written != manifest["size"] or digest.hexdigest() != expected:
+              raise SystemExit("APK integrity check failed")
+          print(f"APK SHA-256: {digest.hexdigest()}")
+          PY
+          sha256sum /tmp/CloudX-Flare-v0.1.0.apk | sed 's|/tmp/||' > /tmp/SHA256SUMS
+
+      - name: Upload APK and checksum to draft release
+        run: |
+          gh release upload v0.1.0 /tmp/CloudX-Flare-v0.1.0.apk /tmp/SHA256SUMS --clobber
+          gh release view v0.1.0 --json assets --jq '.assets[] | "\(.name)\t\(.size)\t\(.state)"'
+
+      - name: Publish release
+        run: gh release edit v0.1.0 --draft=false
