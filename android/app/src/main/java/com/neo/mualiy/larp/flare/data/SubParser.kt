@@ -1,6 +1,5 @@
 package com.neo.mualiy.larp.flare.data
 
-import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -43,8 +42,13 @@ object SubParser {
             to "ss/vless/hysteria2, 6 saatte bir"),
         "barry-far" to ("https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt"
             to "202+ ss proxy, bayrak emojili"),
-        "0xradikal" to ("https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt"
-            to "vless/vmess/ss"),
+        "0xradikal" to ("https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt"
+            to "vless/vmess/ss, doğrulanmış liste"),
+    )
+
+    private val URL_REPLACEMENTS = mapOf(
+        "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt" to
+            "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt",
     )
 
     // --- sn:// -----------------------------------------------------------
@@ -54,7 +58,7 @@ object SubParser {
         val uri = URI(link)
         val payload = uri.rawQuery ?: uri.path.orEmpty()
         require(payload.isNotBlank()) { "sn:// yükü boş" }
-        val bytes = Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP)
+        val bytes = decodeBase64Fuzzy(payload) ?: error("sn:// Base64 yükü çözümlenemedi")
         val inflated = try {
             val inflater = Inflater()
             inflater.setInput(bytes)
@@ -76,8 +80,11 @@ object SubParser {
             ?: error("sn:// yükünde URL bulunamadı")
     }
 
-    fun normalizeUrl(input: String): String =
-        if (input.startsWith("sn://", true)) decodeSnLink(input.trim()) else input.trim()
+    fun normalizeUrl(input: String): String {
+        val value = input.trim()
+        URL_REPLACEMENTS[value]?.let { return it }
+        return if (value.startsWith("sn://", true)) decodeSnLink(value) else value
+    }
 
     fun nameFromUrl(url: String): String {
         val uri = URI(url)
@@ -132,7 +139,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.5")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -399,9 +406,36 @@ object SubParser {
         return entry
     }
 
-    private fun decodeBase64Fuzzy(s: String): ByteArray? = try {
-        Base64.decode(s, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
-    } catch (_: Exception) { null }
+    /**
+     * Standart ve URL-safe Base64 alfabelerini birlikte kabul eder. Android'in
+     * URL_SAFE decoder'ı standart listelerdeki `/` karakterini reddettiği için
+     * bu yolları ayırmadan, padding olsun ya da olmasın çözeriz.
+     */
+    internal fun decodeBase64Fuzzy(s: String): ByteArray? {
+        val clean = s.replace(Regex("\\s+"), "").trimEnd('=')
+        if (clean.isEmpty() || clean.length % 4 == 1) return null
+        val out = ByteArrayOutputStream(clean.length * 3 / 4)
+        var buffer = 0
+        var bits = 0
+        for (char in clean) {
+            val value = when (char) {
+                in 'A'..'Z' -> char - 'A'
+                in 'a'..'z' -> char - 'a' + 26
+                in '0'..'9' -> char - '0' + 52
+                '+', '-' -> 62
+                '/', '_' -> 63
+                else -> return null
+            }
+            buffer = (buffer shl 6) or value
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer shr bits) and 0xFF)
+                buffer = buffer and ((1 shl bits) - 1)
+            }
+        }
+        return out.toByteArray()
+    }
 
     private fun maybeBase64(text: String): String? {
         val compact = text.replace(Regex("\\s+"), "")
@@ -474,6 +508,7 @@ object SubParser {
             fields["down-mbps"]?.let { params["down_mbps"] = it }
             fields["congestion-controller"]?.let { params["congestion_control"] = it }
             fields["fingerprint"]?.let { params["fingerprint"] = it }
+            fields["client-fingerprint"]?.let { params["fingerprint"] = it }
             fields["public-key"]?.let { params["pbk"] = it }
             fields["short-id"]?.let { params["sid"] = it }
             fields["packet-encoding"]?.let { params["packet_encoding"] = it }
@@ -535,7 +570,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.5")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -552,7 +587,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.5")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }

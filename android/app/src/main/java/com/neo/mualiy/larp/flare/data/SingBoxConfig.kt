@@ -30,8 +30,9 @@ object SingBoxConfig {
         })
         root.put("inbounds", JSONArray().put(JSONObject().apply {
             put("type", "tun"); put("tag", "in"); put("interface_name", "flare0")
-            put("inet4_address", JSONArray().put("172.19.0.1/30"))
-            put("inet6_address", JSONArray().put("fdfe:dcba:9876::1/126"))
+            // sing-box 1.12+ eski inet4_address/inet6_address alanlarını reddeder.
+            put("address", JSONArray().put("172.19.0.1/30")
+                .put("fdfe:dcba:9876::1/126"))
             put("mtu", 1500); put("auto_route", true); put("strict_route", false)
             put("stack", "mixed"); put("sniff", true)
         }))
@@ -137,8 +138,12 @@ object SingBoxConfig {
         if (scheme in setOf("vless", "vmess", "trojan", "hysteria2", "hy2", "hysteria", "tuic", "https")) {
             out.put("tls", JSONObject().apply {
                 put("enabled", tls); put("server_name", sni)
-                (e.params["fingerprint"] ?: e.params["fp"])
-                    ?.takeIf { it.isNotBlank() }?.let {
+                val fingerprint = (e.params["fingerprint"] ?: e.params["fp"])
+                    ?.takeIf { it.isNotBlank() }
+                // Reality client uTLS olmadan başlatılamaz; fp vermeyen listelerde
+                // yaygın kullanılan chrome parmak izini varsayılan yap.
+                val effectiveFingerprint = fingerprint ?: "chrome".takeIf { security == "reality" }
+                effectiveFingerprint?.let {
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", it))
                 }
                 e.params["alpn"]?.split(',', ';')?.map { it.trim() }?.filter { it.isNotBlank() }

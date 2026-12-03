@@ -1,9 +1,11 @@
 package com.neo.mualiy.larp.flare.data
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -34,5 +36,37 @@ class SubParserTest {
         assertEquals("192.0.2.10", SubParser.resolveHost("192.0.2.10", 0) {
             error("numeric hosts must not invoke DNS")
         })
+    }
+
+    @Test
+    fun decodesStandardAndUrlSafeBase64Alphabets() {
+        val expected = byteArrayOf(0xfb.toByte(), 0xef.toByte(), 0xff.toByte())
+        assertArrayEquals(expected, SubParser.decodeBase64Fuzzy("++//"))
+        assertArrayEquals(expected, SubParser.decodeBase64Fuzzy("--__"))
+        assertArrayEquals(expected, SubParser.decodeBase64Fuzzy("++//===="))
+    }
+
+    @Test
+    fun parsesBase64SubscriptionProducedByStandardEncoder() {
+        val uri = "vless://11111111-1111-1111-1111-111111111111@proxy.example:443" +
+            "?security=tls&sni=proxy.example#Test"
+        val encoded = java.util.Base64.getEncoder()
+            .encodeToString(uri.toByteArray(StandardCharsets.UTF_8))
+
+        val entries = SubParser.parseSubscription(encoded)
+
+        assertEquals(1, entries.size)
+        assertEquals("vless", entries.single().scheme)
+        assertEquals("proxy.example", entries.single().host)
+        assertEquals(443, entries.single().port)
+    }
+
+    @Test
+    fun migratesRemovedZeroRadikalSubscriptionUrl() {
+        assertEquals(
+            "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt",
+            SubParser.normalizeUrl(
+                "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all_configs.txt"),
+        )
     }
 }

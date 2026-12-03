@@ -23,6 +23,11 @@ class SingBoxConfigTest {
         assertEquals("warp-out", endpoint.getString("tag"))
         assertEquals("172.16.0.2/32", endpoint.getJSONArray("address").getString(0))
         assertEquals("2606:4700:110::1/128", endpoint.getJSONArray("address").getString(1))
+        val inbound = config.getJSONArray("inbounds").getJSONObject(0)
+        assertFalse("legacy inet4_address must not be emitted", inbound.has("inet4_address"))
+        assertFalse("legacy inet6_address must not be emitted", inbound.has("inet6_address"))
+        assertEquals("172.19.0.1/30", inbound.getJSONArray("address").getString(0))
+        assertEquals("fdfe:dcba:9876::1/126", inbound.getJSONArray("address").getString(1))
         val peer = endpoint.getJSONArray("peers").getJSONObject(0)
         assertEquals("162.159.192.2", peer.getString("address"))
         assertEquals(2408, peer.getInt("port"))
@@ -103,6 +108,20 @@ class SingBoxConfigTest {
         val outbound = SingBoxConfig.proxyOutbound(proxy)
         assertEquals(8, outbound.getInt("alter_id"))
         assertEquals("xudp", outbound.getString("packet_encoding"))
+    }
+
+    @Test
+    fun realityWithoutFingerprintUsesDefaultChromeUtls() {
+        val proxy = ProxyEntry(
+            scheme = "vless", name = "reality-no-fp", host = "192.0.2.7", port = 443,
+            uuid = "11111111-1111-1111-1111-111111111111",
+            params = mapOf("security" to "reality", "sni" to "example.com",
+                "pbk" to key, "sid" to "abcd", "type" to "tcp"),
+        )
+        val tls = SingBoxConfig.proxyOutbound(proxy).getJSONObject("tls")
+        assertTrue(tls.getJSONObject("utls").getBoolean("enabled"))
+        assertEquals("chrome", tls.getJSONObject("utls").getString("fingerprint"))
+        assertTrue(tls.getJSONObject("reality").getBoolean("enabled"))
     }
 
     @Test

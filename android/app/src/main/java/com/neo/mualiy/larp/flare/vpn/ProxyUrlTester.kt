@@ -155,7 +155,7 @@ object ProxyUrlTester {
             val connectTimeout = minOf(CONNECT_TIMEOUT_MS, timeoutMs / 2).coerceAtLeast(1)
             connection.connectTimeout = connectTimeout
             connection.readTimeout = (timeoutMs - connectTimeout).coerceAtLeast(1)
-            connection.setRequestProperty("User-Agent", "CloudX-Flare/0.1.4")
+            connection.setRequestProperty("User-Agent", "CloudX-Flare/0.1.5")
             connection.setRequestProperty("Connection", "close")
             val code = connection.responseCode
             val elapsed = (System.nanoTime() - start) / 1_000_000.0
