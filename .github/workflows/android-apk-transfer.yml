@@ -5,22 +5,32 @@ on:
     branches: ["arena/**"]
     paths:
       - ".github/workflows/android-apk-transfer.yml"
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Successful Android APK build run ID"
+        required: true
+        type: string
 
 permissions:
   actions: read
   contents: write
 
+concurrency:
+  group: android-transfer-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   transfer:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: apk
-          run-id: 47177288506
+          run-id: ${{ inputs.run_id || '47181782060' }}
           github-token: ${{ github.token }}
 
       - name: Create chunked Git blobs
