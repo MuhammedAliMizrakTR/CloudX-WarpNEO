@@ -1,0 +1,153 @@
+name: Android APK build
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      ANDROID_NDK_HOME: ${{ github.workspace }}/.android-sdk/ndk/28.0.13004108
+      SING_BOX_VERSION: v1.14.7
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache: false
+
+      - name: Cache Go build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-1.26.11-singbox-${{ env.SING_BOX_VERSION }}-${{ runner.os }}
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-9.3.1-agp-9.1.1-${{ runner.os }}
+
+      - name: Set up Android SDK 37
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
+
+      - name: Install Android platform, build tools and NDK
+        run: |
+          if ! output=$(sdkmanager "platforms;android-37.1" "platforms;android-24" "platforms;android-21" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;28.0.13004108" 2>&1); then
+            msg="${output//'%'/'%25'}"
+            msg="${msg//$'\r'/'%0D'}"
+            msg="${msg//$'\n'/'%0A'}"
+            echo "::error::$msg"
+            exit 1
+          fi
+          printf '%s\n' "$output"
+
+      - name: Build sing-box libbox AAR from source
+        timeout-minutes: 60
+        run: |
+          if ! {
+            git clone --depth 1 --branch "$SING_BOX_VERSION" \
+              https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
+            cd "$RUNNER_TEMP/sing-box"
+            go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+            go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+            # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
+            export GOMAXPROCS=2 GOFLAGS=-p=2
+            go run ./cmd/internal/build_libbox -target android -platform android/arm,android/arm64
+            mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+            cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+            unzip -p libbox.aar classes.jar > /tmp/libbox-classes.jar
+            if [ ! -s /tmp/libbox-classes.jar ] || ! unzip -t /tmp/libbox-classes.jar >/dev/null 2>&1; then
+              echo "libbox classes.jar is empty or invalid"
+              unzip -l libbox.aar
+              false
+            fi
+          } > /tmp/libbox-build.log 2>&1; then
+            output=$(grep -n -A 16 -B 6 -E 'error|Error|FAILED|failed|fatal|killed|signal|undefined|cannot|not enough|no space' /tmp/libbox-build.log | tail -200)
+            msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+            echo "::error::$msg"
+            exit 1
+          fi
+          tail -20 /tmp/libbox-build.log
+          ls -lh "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          if ! ./gradlew --no-daemon --stacktrace assembleRelease > /tmp/gradle-build.log 2>&1; then
+            # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
+            grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
+              msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+              echo "::error::$msg"
+            done
+            output=$(grep -n -A 18 -B 4 -E 'What went wrong|Caused by:|error:|Failed to apply|requires|BUILD FAILED' /tmp/gradle-build.log | grep -v -E '^[0-9]+[-:]e:' | tail -100)
+            if [ -n "$output" ]; then
+              msg="${output//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
+              echo "::error::$msg"
+            fi
+            exit 1
+          fi
+          tail -30 /tmp/gradle-build.log
+
+      - name: Verify alignment and upload APK
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK"
+          mkdir -p android/dist
+          cp "$APK" "android/dist/CloudX-Flare-v0.1.0-unsigned.apk"
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.0-unsigned.apk > SHA256SUMS)
+
+      - name: Upload APK for local signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudX-Flare-apk
+          path: |
+            android/dist/CloudX-Flare-v0.1.0-unsigned.apk
+            android/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Android build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-diagnostics
+          path: |
+            /tmp/libbox-build.log
+            /tmp/gradle-build.log
+            /tmp/libbox-classes.jar
+          if-no-files-found: ignore
+          retention-days: 7
