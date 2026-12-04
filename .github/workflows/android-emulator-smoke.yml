@@ -140,14 +140,51 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
+      - name: Preserve Android SDK failure log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile
+          parts = []
+          for root in ("$HOME/.android", "$ANDROID_HOME"):
+              for base, _, files in os.walk(os.path.expanduser(root)):
+                  for name in files:
+                      if name.endswith(".log"):
+                          path = os.path.join(base, name)
+                          try:
+                              if os.path.getsize(path) < 2000000:
+                                  parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
+                          except OSError:
+                              pass
+          if not parts:
+              raise SystemExit(0)
+          data = b"\n".join(parts)
+          with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+              json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
+              request = f.name
+          try:
+              sha = subprocess.check_output([
+                  "gh", "api", "--method", "POST",
+                  f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",
+                  "--input", request, "--jq", ".sha",
+              ], text=True).strip()
+              print(f"::error title=android-sdk-log::blob={sha}")
+          finally:
+              os.unlink(request)
+          PY
+
       - name: Run emulator system smoke
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           target: default
+          profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-build: 10406996
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           script: |
             set -eu
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -216,6 +253,7 @@ jobs:
         with:
           name: android-emulator-smoke-diagnostics
           path: |
+            emulator-install.log
             emulator-logcat.txt
             emulator-smoke.png
           if-no-files-found: ignore
