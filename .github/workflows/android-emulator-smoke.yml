@@ -183,7 +183,6 @@ jobs:
           target: default
           profile: pixel_6
           disable-animations: true
-          emulator-build: 10406996
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           script: |
             set -eu
