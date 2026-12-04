@@ -185,6 +185,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           script: |
+            set -x
             set -eu
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
             trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
