@@ -84,7 +84,7 @@ jobs:
               https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
             cd "$RUNNER_TEMP/sing-box"
             # Üretilen endpoint şemasını resmi sing-box v1.14.7 ile doğrula.
-            go run ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
+            go run -tags with_wireguard,with_gvisor,with_quic,with_utls ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
             go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
             go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
             # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
