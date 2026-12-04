@@ -5,6 +5,7 @@ on:
     branches: ["arena/**"]
     paths:
       - ".github/workflows/android-emulator-smoke.yml"
+      - ".github/scripts/android-emulator-smoke.sh"
   workflow_dispatch:
     inputs:
       run_id:
@@ -184,48 +185,8 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
-          script: |
-            set -x
-            set -eu
-            printf 'workflow_root=%s\n' "$GITHUB_WORKSPACE"
-            printf 'ci=%s\n' "${CI:-}"
-            printf 'pwd: '
-            pwd
-            printf 'env_begin\n'
-            env | sort
-            printf 'env_end\n'
-            ls -la "$GITHUB_WORKSPACE"
-            APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
-            trap 'pwd > emulator-trap.txt; env > emulator-trap-env.txt; adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
-            echo "::group::install"
-            if ! adb install -r "$APK" > "$GITHUB_WORKSPACE/emulator-install.log" 2>&1; then
-              cat "$GITHUB_WORKSPACE/emulator-install.log"
-              echo "::error::adb install failed"
-              exit 1
-            fi
-            cat "$GITHUB_WORKSPACE/emulator-install.log"
-            echo "::endgroup::"
-            adb logcat -c
-            echo "::group::launch"
-            adb shell am start -W -n com.neo.mualiy.larp.flare.debug/com.neo.mualiy.larp.flare.MainActivity
-            echo "::endgroup::"
-            sleep 20
-            PID=$(adb shell pidof com.neo.mualiy.larp.flare.debug || true)
-            echo "app_pid=$PID"
-            if [ -z "$PID" ]; then
-              adb shell ps -A | grep -E 'flare|CloudX' || true
-              echo "::error::App process not found after launch"
-              exit 1
-            fi
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -20 || true
-            adb shell dumpsys package com.neo.mualiy.larp.flare.debug | grep -E 'versionName|versionCode' | head -10 || true
-            adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt"
-            if grep -E 'FATAL EXCEPTION|ANR in com\.neo\.mualiy\.larp\.flare\.debug|Fatal signal' "$GITHUB_WORKSPACE/emulator-logcat.txt"; then
-              echo "::error::Fatal emulator log entry detected"
-              exit 1
-            fi
-            adb exec-out screencap -p > "$GITHUB_WORKSPACE/emulator-smoke.png"
-            test -s "$GITHUB_WORKSPACE/emulator-smoke.png"
+          # android-emulator-runner executes each input line in a separate shell.
+          script: sh .github/scripts/android-emulator-smoke.sh
 
       - name: Preserve emulator failure log
         if: failure()
@@ -235,7 +196,7 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, subprocess, tempfile
           parts = []
-          for path in ("emulator-trap.txt", "emulator-trap-env.txt", "emulator-install.log", "emulator-logcat.txt"):
+          for path in ("emulator-install.log", "emulator-logcat.txt"):
               if os.path.exists(path):
                   parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
           if not parts:
