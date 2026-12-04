@@ -110,7 +110,12 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
-          ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          if ! ./gradlew --no-daemon assembleDebug testDebugUnitTest; then
+            echo "::error title=unit-test-failures::Gradle tests failed"
+            find app/build/test-results -name '*.xml' -type f -print 2>/dev/null || true
+            find app/build/reports/tests -name 'index.html' -type f -print 2>/dev/null || true
+            exit 1
+          fi
 
       - name: Upload emulator debug APK
         if: ${{ inputs.run_id == '' }}
@@ -142,6 +147,8 @@ jobs:
                   "--input", request, "--jq", ".sha",
               ], text=True).strip()
               print(f"::error title=smoke-build-log::blob={sha}")
+              print(f"::error title=smoke-build-log-tail::")
+              print("\n".join(data.decode("utf-8", "replace").splitlines()[-120:]))
           finally:
               os.unlink(request)
           PY
