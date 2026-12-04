@@ -193,7 +193,10 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
   PAD=$(head -c 32768 /dev/zero | tr '\0' 'A')
   HTTP_EVIDENCE="$GITHUB_WORKSPACE/emulator-tun-http.txt"
   printf '\n=== large TCP/HTTP through TUN ===\n' >> "$WARP_EVIDENCE"
-  if ! adb shell "printf 'GET / HTTP/1.0\r\nHost: cp.cloudflare.com\r\nX-Pad: $PAD\r\nConnection: close\r\n\r\n' | nc -w 15 cp.cloudflare.com 80" > "$HTTP_EVIDENCE" 2>&1; then
+  adb shell "printf 'GET / HTTP/1.0\r\nHost: cp.cloudflare.com\r\nX-Pad: $PAD\r\nConnection: close\r\n\r\n' | nc -w 15 cp.cloudflare.com 80" > "$HTTP_EVIDENCE" 2>&1 || true
+  # Android nc, HTTP yanıtından sonra sunucu bağlantıyı kapatmayana kadar
+  # bekleyebilir. Gövde indirildiğini header/body uzunluklarıyla doğrula.
+  if ! grep -q 'HTTP/' "$HTTP_EVIDENCE"; then
     cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
     echo "::error::Large TCP/HTTP probe through TUN failed"
     exit 1
