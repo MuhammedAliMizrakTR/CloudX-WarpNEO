@@ -129,8 +129,7 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
   # içerir. Çıkış IP'si bazen ilk doğrulamadan sonra görünürlükten çıkar;
   # kanıtı sağlam tutmak için uygulamanın kendi günlüğünden de doğrula.
   FLARE_LOG="$GITHUB_WORKSPACE/emulator-flare-vpn.log"
-  : > "$FLARE_LOG"
-  adb logcat -d -s FlareVPN:D '*:S' > "$FLARE_LOG" 2>&1 || true
+  adb shell run-as "$PACKAGE" cat files/diagnostics/flare-vpn.log > "$FLARE_LOG" 2>&1 || true
   for evidence in '[verify-success]' 'http=204' 'udp=' 'exit='; do
     if ! grep -Fq "$evidence" "$FLARE_LOG"; then
       echo "::error::Missing VPN verification log evidence: $evidence"
