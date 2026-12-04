@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +92,7 @@ import com.neo.mualiy.larp.flare.data.VpnState
 import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.data.normalizeCountryCode
 import com.neo.mualiy.larp.flare.ui.FlareTheme
+import com.neo.mualiy.larp.flare.vpn.DiagnosticLog
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
         handleDeepLink(intent)
         setContent {
             FlareTheme {
-                FlareApp(viewModel, ::shareText, ::copyText)
+                FlareApp(viewModel, ::shareText, ::copyText, ::shareDiagnostics)
             }
         }
     }
@@ -135,6 +137,19 @@ class MainActivity : ComponentActivity() {
             .setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(this, "$label panoya kopyalandı", Toast.LENGTH_SHORT).show()
     }
+
+    private fun shareDiagnostics() {
+        val file = DiagnosticLog.export(this)
+        val uri = FileProvider.getUriForFile(this, "$packageName.diagnostics", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "CloudX Flare tanılama kaydı")
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("CloudX Flare tanılama kaydı", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, "Tanılama kaydını paylaş"))
+    }
 }
 
 private enum class Tab(val label: String) {
@@ -147,6 +162,7 @@ private fun FlareApp(
     vm: FlareViewModel,
     onShare: (String, String) -> Unit,
     onCopy: (String, String) -> Unit,
+    onShareDiagnostics: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val vpn by vm.vpnStatus.collectAsStateWithLifecycle()
@@ -214,7 +230,8 @@ private fun FlareApp(
         Box(Modifier.padding(padding)) {
             when (tab) {
                 Tab.HOME -> HomeScreen(ui, vpn, onConnect = ::connect,
-                    onDisconnect = vm::disconnect, onNavigate = { tab = it })
+                    onDisconnect = vm::disconnect, onRetest = vm::retest,
+                    onShareDiagnostics = onShareDiagnostics, onNavigate = { tab = it })
                 Tab.PROXIES -> ProxiesScreen(ui, vm::selectProxy, vm::refreshSubscriptions,
                     vm::testProxies, onNavigate = { tab = it })
                 Tab.SUBS -> SubscriptionsScreen(ui, vm::addSubscription,
@@ -233,6 +250,8 @@ private fun HomeScreen(
     vpn: com.neo.mualiy.larp.flare.data.VpnStatus,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onRetest: () -> Unit,
+    onShareDiagnostics: () -> Unit,
     onNavigate: (Tab) -> Unit,
 ) {
     val profile = ui.profiles.lastOrNull()
@@ -280,6 +299,59 @@ private fun HomeScreen(
                 }
                 if (profile == null) Text("Başlamak için WARP sekmesinden hesapsız profil oluştur.",
                     style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        val diagnostics = vpn.diagnostics
+        if (diagnostics.checks.isNotEmpty() || diagnostics.failureCode.isNotBlank()) {
+            SectionTitle("Bağlantı doğrulaması")
+            Card(shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (diagnostics.physicalIp.isNotBlank())
+                        Text("Fiziksel IP: ${diagnostics.physicalIp}", style = MaterialTheme.typography.bodyMedium)
+                    if (diagnostics.exitIp.isNotBlank())
+                        Text("Çıkış IP: ${diagnostics.exitIp}",
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    diagnostics.checks.forEach { step ->
+                        val label = when (step.name) {
+                            "physical-ip" -> "Fiziksel IP"
+                            "physical-url" -> "Fiziksel HTTPS"
+                            "ip" -> "VPN IP"
+                            "http" -> "HTTPS/204"
+                            "udp" -> "UDP/STUN"
+                            else -> step.name
+                        }
+                        Text("${if (step.ok) "✓" else "•"} $label: " +
+                            step.value.ifBlank { step.code },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (step.ok) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.error)
+                        if (!step.ok && step.detail.isNotBlank())
+                            Text("${step.code} · ${step.detail}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error)
+                    }
+                    if (diagnostics.failureCode.isNotBlank()) {
+                        Text(diagnostics.failureCode, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error)
+                        if (diagnostics.failureDetail.isNotBlank())
+                            Text(diagnostics.failureDetail, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = onRetest,
+                            enabled = vpn.state == VpnState.CONNECTED,
+                            modifier = Modifier.weight(1f)) { Text("Yeniden doğrula") }
+                        OutlinedButton(onClick = onShareDiagnostics,
+                            modifier = Modifier.weight(1f)) { Text("Kaydı paylaş") }
+                    }
+                    Text("Kayıt; hata kodlarını, denenen uç noktaları ve libbox/WARP olaylarını içerir.",
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        } else {
+            OutlinedButton(onClick = onShareDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                Text("Tanılama kaydını paylaş")
             }
         }
 

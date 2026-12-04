@@ -7,6 +7,8 @@ on:
       - ".github/workflows/android-emulator-smoke.yml"
       - ".github/scripts/android-emulator-smoke.sh"
       - ".github/scripts/android-emulator-ui.py"
+      - "android/**"
+      - "tests/fixtures/singbox-endpoint.json"
   workflow_dispatch:
     inputs:
       run_id:
@@ -206,7 +208,7 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, subprocess, tempfile
           parts = []
-          for path in ("emulator-install.log", "emulator-logcat.txt"):
+          for path in ("emulator-install.log", "emulator-logcat.txt", "emulator-flare-diagnostics.txt"):
               if os.path.exists(path):
                   parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
           if not parts:
@@ -237,6 +239,7 @@ jobs:
             emulator-warp-ui.xml
             emulator-warp.txt
             emulator-logcat.txt
+            emulator-flare-diagnostics.txt
             emulator-smoke.png
           if-no-files-found: ignore
           retention-days: 7
@@ -253,6 +256,7 @@ jobs:
               ("emulator-ui.xml", "emulator-ui-xml"),
               ("emulator-warp-ui.xml", "emulator-warp-ui-xml"),
               ("emulator-warp.txt", "emulator-warp-evidence"),
+              ("emulator-flare-diagnostics.txt", "emulator-flare-diagnostics"),
               ("emulator-smoke.png", "emulator-screenshot"),
               ("emulator-logcat.txt", "emulator-logcat"),
           ]

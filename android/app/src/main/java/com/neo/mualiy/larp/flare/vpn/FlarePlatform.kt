@@ -43,10 +43,12 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     override fun openTun(options: TunOptions): Int {
         val vpn = service
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
-        // libbox/sing-tun expects a non-blocking TUN descriptor. Android's
-        // default is non-blocking; setBlocking(true) can stall the Go poller.
+        // Upstream sing-box-for-android Android TUN descriptor'ını varsayılan
+        // blocking modda kullanır. Bazı gerçek cihaz çekirdeklerinde Go'nun
+        // poller'ı non-blocking TUN fd'sinde EAGAIN döngüsüne takılabildiği için
+        // platform varsayılanına dönüyoruz.
         val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
-            .setBlocking(false)
+            .setBlocking(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
         currentNetwork?.let { network ->
             runCatching { b.setUnderlyingNetworks(arrayOf(network)) }.onFailure {
@@ -89,8 +91,10 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
             "underlying=${currentNetwork?.networkHandle ?: -1}")
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)
+        val previous = vpn.tunDescriptor
         val pfd = b.establish() ?: error("TUN açılamadı")
         vpn.tunDescriptor = pfd
+        runCatching { previous?.close() }
         return pfd.fd
     }
 

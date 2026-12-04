@@ -191,10 +191,33 @@ data class Subscription(
 
 enum class VpnState { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING, ERROR }
 
+/** Bağlantı doğrulamasının kullanıcıya gösterilebilir sonucu. */
+data class ProbeStep(
+    val name: String,
+    val ok: Boolean,
+    val code: String,
+    val detail: String = "",
+    val elapsedMs: Long = 0L,
+    val value: String = "",
+)
+
+data class VpnDiagnostics(
+    val physicalIp: String = "",
+    val exitIp: String = "",
+    val httpStatus: Int? = null,
+    val udpExternalAddress: String = "",
+    val udpLatencyMs: Int? = null,
+    val checks: List<ProbeStep> = emptyList(),
+    val failureCode: String = "",
+    val failureDetail: String = "",
+    val checkedAt: Long = 0L,
+)
+
 data class VpnStatus(
     val state: VpnState = VpnState.DISCONNECTED,
     val message: String = "",
     val elapsedSeconds: Long = 0L,
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
+    val diagnostics: VpnDiagnostics = VpnDiagnostics(),
 )

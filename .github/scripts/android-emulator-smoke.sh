@@ -9,6 +9,7 @@ WARP_EVIDENCE="$GITHUB_WORKSPACE/emulator-warp.txt"
 
 cleanup() {
   adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true
+  adb shell run-as "$PACKAGE" cat files/diagnostics/flare-vpn.log > "$GITHUB_WORKSPACE/emulator-flare-diagnostics.txt" 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -100,7 +101,7 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
 
   connected=false
   attempt=0
-  while [ "$attempt" -lt 45 ]; do
+  while [ "$attempt" -lt 120 ]; do
     sleep 2
     if $UI has-text "Korumasın"; then
       connected=true
@@ -118,8 +119,22 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     echo "::error::Timed out waiting for VPN connected state"
     exit 1
   fi
-  echo "VPN TUN connected; waiting for asynchronous WARP handshake" | tee -a "$WARP_EVIDENCE"
-  sleep 8
+  echo "VPN reported verified connected state" | tee -a "$WARP_EVIDENCE"
+  if ! $UI has-text --contains "Doğrulandı"; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::Connected UI is missing verification evidence"
+    exit 1
+  fi
+  adb shell input swipe 500 1500 500 500 300 >/dev/null 2>&1 || true
+  sleep 1
+  $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+  for evidence in "Çıkış IP:" "HTTPS/204: HTTP 204" "UDP/STUN:"; do
+    if ! $UI has-text --contains "$evidence"; then
+      echo "::error::Missing connection verification evidence: $evidence"
+      exit 1
+    fi
+    echo "verification evidence: $evidence" | tee -a "$WARP_EVIDENCE"
+  done
 
   printf '\n=== ip route ===\n' >> "$WARP_EVIDENCE"
   adb shell ip route >> "$WARP_EVIDENCE" 2>&1 || true

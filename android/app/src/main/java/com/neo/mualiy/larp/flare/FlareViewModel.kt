@@ -12,6 +12,7 @@ import com.neo.mualiy.larp.flare.data.SingBoxConfig
 import com.neo.mualiy.larp.flare.data.SubParser
 import com.neo.mualiy.larp.flare.data.Subscription
 import com.neo.mualiy.larp.flare.data.SubscriptionStore
+import com.neo.mualiy.larp.flare.data.VpnDiagnostics
 import com.neo.mualiy.larp.flare.data.VpnState
 import com.neo.mualiy.larp.flare.data.WarpProfile
 import com.neo.mualiy.larp.flare.vpn.VpnController
@@ -311,11 +312,17 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             try { VpnController.start(getApplication()) }
-            catch (e: Exception) { VpnRuntime.report(VpnState.ERROR, e.message.orEmpty()) }
+            catch (e: Exception) {
+                val detail = e.message.orEmpty().ifBlank { "VPN başlatılamadı" }
+                VpnRuntime.report(VpnState.ERROR, "START_ERROR · $detail",
+                    VpnDiagnostics(failureCode = "START_ERROR", failureDetail = detail))
+            }
         }
     }
 
     fun disconnect() { VpnController.stop(getApplication()) }
+
+    fun retest() { VpnController.verify(getApplication()) }
 
     fun tick() { VpnController.refreshElapsed() }
 }
