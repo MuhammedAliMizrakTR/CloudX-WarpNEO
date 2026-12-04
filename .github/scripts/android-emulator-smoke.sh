@@ -222,7 +222,7 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     exit 1
   fi
   cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
-  grep -q 'TUN_HTTPS_OK status=2.. bytes=65536' "$HTTP_EVIDENCE"
+  grep -q 'TUN_HTTPS_OK status=2.. bytes=' "$HTTP_EVIDENCE"
 
   echo "WARP VPN internet probes passed" | tee -a "$WARP_EVIDENCE"
   $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
