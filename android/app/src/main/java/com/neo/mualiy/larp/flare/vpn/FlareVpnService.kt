@@ -363,7 +363,8 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         tunDescriptor?.close(); tunDescriptor = null
         runCatching { old?.closeService() }
         runCatching { old?.close() }
-        verificationExecutor.shutdownNow()
+        // Service örneği yeniden kullanılabilir; executor'ları yalnızca
+        // onDestroy() içinde kapat. Aksi halde ikinci bağlantı RejectedExecutionException verir.
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (!preserveError && VpnRuntime.status.value.state != VpnState.ERROR)
