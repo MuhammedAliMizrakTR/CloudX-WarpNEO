@@ -74,6 +74,8 @@ Bu uygulama için ayrı bir RSA 4096 release anahtarı oluşturulmuştur. Sertif
 
 Anahtar ve parola dosyaları `android/secrets/` altında tutulur ve `.gitignore` ile dışlanır. Bir sonraki sürümde aynı imzayı korumak için bu anahtarı güvenli bir yerde yedekleyin.
 
+> **v0.1.12 imza anahtarı değişikliği:** Bu sürüm yeni bir release anahtarıyla imzalanır. v0.1.11 veya öncesi sürümlerin üzerine doğrudan yükseltme yapılamaz. Yükseltmeden önce WireGuard profillerinizi dışa aktarın ve uygulama verilerinizi yedekleyin; ardından eski uygulamayı kaldırıp v0.1.12 APK'yı kurun.
+
 ## Üçüncü taraf lisanslar
 
 `app/src/main/assets/THIRD_PARTY_NOTICES.txt` dosyasına bakın. sing-box GPL-3.0, AndroidX Apache-2.0, Bouncy Castle MIT-style lisans kullanır.

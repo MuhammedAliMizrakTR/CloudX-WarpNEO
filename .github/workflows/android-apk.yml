@@ -110,7 +110,7 @@ jobs:
       - name: Build release APK
         working-directory: android
         run: |
-          if ! ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
+          if ! ./gradlew --no-daemon --no-build-cache --stacktrace clean testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
             # Birim testi hata ayrıntılarını runner logunda görünür bırak.
             python3 -c 'import html,re,xml.etree.ElementTree as E; from pathlib import Path; log=Path("/tmp/gradle-build.log").read_text(errors="replace"); msgs=re.findall(r"(?m)^.*(?:FAILED|AssertionError|Caused by:).*$",log); detail="\n".join(msgs[-20:]).replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print("::error::GRADLE_TEST "+detail[:3500]) if msgs else None; paths=list(Path("app/build").glob("**/*.xml")); print("::error::TEST_XML "+",".join(str(p) for p in paths[:20])); [(print("::error::%s.%s: %s"%(c.get("classname"),c.get("name"),html.unescape(f.get("message") or f.text or "test failure").replace("%","%25").replace("\r","%0D").replace("\n","%0A")[:3500]))) for p in paths for c in E.parse(p).getroot().iter("testcase") for f in c.findall("failure")]' || true
             # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
