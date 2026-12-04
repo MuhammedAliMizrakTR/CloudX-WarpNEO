@@ -1,0 +1,88 @@
+name: Upload verified Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_sha:
+        description: "Git blob SHA-256 manifest for the signed APK"
+        required: true
+        type: string
+        default: "00c72ae75ef13cb93914d792a92ad0fef6ed5851"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-upload-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      GH_TOKEN: ${{ github.token }}
+      MANIFEST_SHA: ${{ inputs.manifest_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
+
+      - name: Install official build tools
+        run: sdkmanager "build-tools;37.0.0"
+
+      - name: Reconstruct and verify signed APK
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$MANIFEST_SHA" -H 'Accept: application/vnd.github.raw+json' > release/manifest.json
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          repo = os.environ['GITHUB_REPOSITORY']
+          manifest = json.loads(Path('release/manifest.json').read_text())
+          apk = Path('release/CloudX-Flare-v0.1.12.apk')
+          digest = hashlib.sha256()
+          with apk.open('wb') as out:
+              for index, chunk in enumerate(manifest['chunks'], 1):
+                  data = subprocess.check_output([
+                      'gh', 'api', f"repos/{repo}/git/blobs/{chunk['sha']}",
+                      '-H', 'Accept: application/vnd.github.raw+json',
+                  ])
+                  if len(data) != chunk['size']:
+                      raise SystemExit(f"chunk {index} size mismatch")
+                  out.write(data)
+                  digest.update(data)
+          if apk.stat().st_size != manifest['size']:
+              raise SystemExit('APK size mismatch')
+          if digest.hexdigest() != manifest['sha256']:
+              raise SystemExit('APK SHA-256 mismatch')
+          print(f"verified APK sha256={digest.hexdigest()} size={apk.stat().st_size}")
+          PY
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 release/CloudX-Flare-v0.1.12.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs release/CloudX-Flare-v0.1.12.apk | tee release/apksigner.txt
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' release/apksigner.txt
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' release/apksigner.txt
+          grep -qi 'Signer #1 certificate SHA-256 digest: 1d1812e72f6376a167e3d7541123ad3f74e57f6e29772e490059826260d936c5' release/apksigner.txt
+          (cd release && sha256sum CloudX-Flare-v0.1.12.apk > SHA256SUMS-v0.1.12)
+
+      - name: Upload release assets
+        run: |
+          gh release upload v0.1.12 \
+            release/CloudX-Flare-v0.1.12.apk \
+            release/SHA256SUMS-v0.1.12 \
+            --clobber
