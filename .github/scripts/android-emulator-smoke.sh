@@ -25,6 +25,11 @@ if ! adb install -r "$APK" > "$GITHUB_WORKSPACE/emulator-install.log" 2>&1; then
 fi
 cat "$GITHUB_WORKSPACE/emulator-install.log"
 
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+if [ "$SDK" -ge 33 ]; then
+  adb shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+fi
+
 adb logcat -c
 adb shell input keyevent 82 >/dev/null 2>&1 || true
 adb shell am start -W -n "$ACTIVITY"
