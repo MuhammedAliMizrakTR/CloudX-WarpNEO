@@ -212,7 +212,8 @@ class ConnectionVerifier(
                 val duration = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(0)
                 elapsed += duration
                 val step = errorStep(name, error)
-                val detail = "${endpoint.substringBefore('?')}: ${step.code} (${step.detail})"
+                val label = endpoint.substringBefore('?').substringBefore("://").ifBlank { endpoint }
+                val detail = "$label: ${step.code} (${step.detail})"
                 failures += detail
                 DiagnosticLog.log("probe-failed", "$name $detail elapsedMs=$duration")
             }

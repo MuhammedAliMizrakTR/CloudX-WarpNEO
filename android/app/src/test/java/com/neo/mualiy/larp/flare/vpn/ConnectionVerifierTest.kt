@@ -125,15 +125,14 @@ class ConnectionVerifierTest {
 
     @Test
     fun fallbackEndpointsCanRecoverAndAllFailuresAreLoggedInDetail() {
-        val ipEndpoints = listOf("https://physical-ip.test/fail", "https://physical-ip.test/ok",
-            "https://ip.test/ok")
-        val urlEndpoints = listOf("https://physical-url.test/fail", "https://physical-url.test/ok",
-            "https://url.test/ok")
+        val ipEndpoints = listOf("https://ip.test/fail", "https://ip.test/ok")
+        val urlEndpoints = listOf("https://url.test/fail", "https://url.test/ok")
         val stunServers = listOf("stun-fail.test:3478", "stun-ok.test:3478")
         val http = object : HttpProbe {
             override fun get(url: String, socksPort: Int?): HttpProbeResponse = when {
-                url.endsWith("/fail") -> response(503, "")
-                url.startsWith("https://physical-ip") -> response(200, "ip=192.0.2.10\n")
+                url.endsWith("/fail") -> if (socksPort == null) {
+                    response(200, "ip=192.0.2.10\n")
+                } else response(503, "")
                 url.contains("ip.test") -> response(200, "ip=203.0.113.10\n")
                 else -> response(204, "")
             }
