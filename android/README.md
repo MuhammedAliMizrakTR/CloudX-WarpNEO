@@ -16,7 +16,8 @@ No-root Android uygulaması: **WARP/WireGuard çıkışı + ücretsiz subscripti
 2. **Abonelikler** sekmesinden önerilen ücretsiz GitHub kaynaklarından birini ekleyin.
 3. **Proxy'ler** sekmesinde ülke/bayrak ve sağlık filtrelerini kullanın. **Yenile** yalnızca abonelikleri indirir ve ülkeleri çözer; otomatik ağ testi yapmaz.
 4. İstediğinizde **TCP testi** düğmesine dokunun. Test, NekoBox/Mihomo'daki gibi yalnızca proxy sunucusunun TCP portuna bağlantı kurar; HTTP URL isteği veya sing-box test servisi başlatmaz. Başarılı proxy'ler TCP gecikmesine göre sıralanır. Başarısız proxy'ler kırmızı gösterilir ve seçilemez; kullanıcıdan başka bir proxy seçmesi istenir.
-5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
+5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin. Uygulama bağlı demeden önce fiziksel ağ, VPN çıkış IP'si, HTTPS/204 ve UDP/STUN erişimini doğrular.
+6. Sorun olursa **Yeniden doğrula** düğmesini kullanın ve **Kaydı paylaş** ile gizlilik filtreli tanılama kaydını dışa aktarın.
 
 İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. TCP testi WARP profili gerektirmez; 24 eşzamanlı bağlantı ve en fazla 2,5 saniyelik port bağlantısı süresiyle çalışır, toplam test bütçesi 45 saniyedir.
 
@@ -59,9 +60,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.12.apk \
+  --out dist/CloudX-Flare-v0.1.13.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.12.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.13.apk
 ```
 
 ## İmza
@@ -74,7 +75,7 @@ Bu uygulama için ayrı bir RSA 4096 release anahtarı oluşturulmuştur. Sertif
 
 Anahtar ve parola dosyaları `android/secrets/` altında tutulur ve `.gitignore` ile dışlanır. Bir sonraki sürümde aynı imzayı korumak için bu anahtarı güvenli bir yerde yedekleyin.
 
-> **v0.1.12 imza anahtarı değişikliği:** Bu sürüm yeni bir release anahtarıyla imzalanır. v0.1.11 veya öncesi sürümlerin üzerine doğrudan yükseltme yapılamaz. Yükseltmeden önce WireGuard profillerinizi dışa aktarın ve uygulama verilerinizi yedekleyin; ardından eski uygulamayı kaldırıp v0.1.12 APK'yı kurun.
+> **İmza anahtarı:** v0.1.12 yeni bir release anahtarıyla imzalanmıştı; v0.1.13 aynı anahtarı kullanır ve v0.1.12 üzerine doğrudan yüklenebilir. v0.1.11 veya öncesi sürümlerden yükseltmede WireGuard profillerinizi dışa aktarıp uygulama verilerinizi yedekleyin, ardından eski uygulamayı kaldırıp v0.1.13 APK'yı kurun.
 
 ## Üçüncü taraf lisanslar
 

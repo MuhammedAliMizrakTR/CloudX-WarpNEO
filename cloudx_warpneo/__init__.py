@@ -16,5 +16,5 @@ Tasarim ilkeleri
   docs/COUNTRY-SELECTION.md
 """
 
-__version__ = "0.1.12"
+__version__ = "0.1.13"
 __all__ = ["__version__"]
