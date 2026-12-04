@@ -188,10 +188,12 @@ jobs:
             set -x
             set -eu
             printf 'workflow_root=%s\n' "$GITHUB_WORKSPACE"
+            printf 'ci=%s\n' "${CI:-}"
             pwd
+            env | sort
             ls -la "$GITHUB_WORKSPACE"
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
-            trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
+            trap 'adb logcat -d > emulator-logcat.txt 2>&1 || true' EXIT
             echo "::group::install"
             if ! adb install -r "$APK" > "$GITHUB_WORKSPACE/emulator-install.log" 2>&1; then
               cat "$GITHUB_WORKSPACE/emulator-install.log"
