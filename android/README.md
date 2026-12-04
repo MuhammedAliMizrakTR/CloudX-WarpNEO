@@ -39,7 +39,7 @@ uygulama paketleri
 
 WARP çıkış socket'leri `VpnService.protect(fd)` ile fiziksel ağa yönlendirilir. Proxy sunucusu ve WARP uç noktası alan adları için ayrı `bootstrap` DNS kullanılır; kullanıcı DNS trafiği WARP üzerinden gider. Böylece `proxy → DNS → WARP → proxy` döngüsü kurulmaz.
 
-TUN MTU'su WARP iç MTU'suyla aynı **1280** bayttır. 1500 bırakıldığında küçük IP/HTTPS/STUN doğrulamaları geçebilirken büyük TCP/UDP aktarımları WireGuard kapsülünde takılabilir. Android 13+ rotaları `routeAddress` + `excludeRoute`, eski sürümler `routeRange` ile kurulur; TUN descriptor'ı blocking moda zorlanmaz.
+TUN MTU'su WARP iç MTU'suyla aynı **1280** bayttır. 1500 bırakıldığında küçük IP/HTTPS/STUN doğrulamaları geçebilirken büyük TCP/UDP aktarımları WireGuard kapsülünde takılabilir. TCP ve UDP yönlendirmesi için `gvisor` stack kullanılır; `mixed` stack'in Android yerel TCP NAT geri yazımı bazı cihazlarda bağlantıların takılmasına yol açabilir. Android 13+ rotaları `routeAddress` + `excludeRoute`, eski sürümler `routeRange` ile kurulur; TUN descriptor'ı blocking moda zorlanmaz.
 
 ## Sorun giderme
 
