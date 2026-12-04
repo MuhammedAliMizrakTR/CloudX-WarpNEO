@@ -189,11 +189,14 @@ jobs:
             set -eu
             printf 'workflow_root=%s\n' "$GITHUB_WORKSPACE"
             printf 'ci=%s\n' "${CI:-}"
+            printf 'pwd: '
             pwd
+            printf 'env_begin\n'
             env | sort
+            printf 'env_end\n'
             ls -la "$GITHUB_WORKSPACE"
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
-            trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
+            trap 'pwd > emulator-trap.txt; env > emulator-trap-env.txt; adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
             echo "::group::install"
             if ! adb install -r "$APK" > "$GITHUB_WORKSPACE/emulator-install.log" 2>&1; then
               cat "$GITHUB_WORKSPACE/emulator-install.log"
@@ -232,7 +235,7 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, subprocess, tempfile
           parts = []
-          for path in ("emulator-install.log", "emulator-logcat.txt"):
+          for path in ("emulator-trap.txt", "emulator-trap-env.txt", "emulator-install.log", "emulator-logcat.txt"):
               if os.path.exists(path):
                   parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
           if not parts:
