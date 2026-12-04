@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-emulator-smoke-${{ github.ref }}
@@ -67,9 +67,11 @@ jobs:
           sdkmanager "platforms;android-37.1" "platforms;android-24" "platforms;android-21" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;28.0.13004108"
 
       - name: Build x86_64 libbox and debug APK
+        id: build
         timeout-minutes: 60
         run: |
           set -euo pipefail
+          exec > >(tee /tmp/smoke-build.log) 2>&1
           git clone --depth 1 --branch "$SING_BOX_VERSION" https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
           cd "$RUNNER_TEMP/sing-box"
           go run ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
@@ -81,6 +83,31 @@ jobs:
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
           ./gradlew --no-daemon assembleDebug
+
+      - name: Preserve smoke build failure log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile
+          path = "/tmp/smoke-build.log"
+          if not os.path.exists(path):
+              raise SystemExit(0)
+          data = open(path, "rb").read()
+          with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+              json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
+              request = f.name
+          try:
+              sha = subprocess.check_output([
+                  "gh", "api", "--method", "POST",
+                  f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",
+                  "--input", request, "--jq", ".sha",
+              ], text=True).strip()
+              print(f"::error title=smoke-build-log::blob={sha}")
+          finally:
+              os.unlink(request)
+          PY
 
       - name: Enable KVM
         run: |
