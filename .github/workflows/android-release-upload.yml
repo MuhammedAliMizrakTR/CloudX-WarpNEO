@@ -47,7 +47,8 @@ jobs:
 
       - name: Reconstruct and verify signed APK
         run: |
-          set -euo pipefail
+          set -euxo pipefail
+          exec > >(tee /tmp/release-verify.log) 2>&1
           mkdir -p release
           gh api "repos/$GITHUB_REPOSITORY/git/blobs/$MANIFEST_SHA" -H 'Accept: application/vnd.github.raw+json' > release/manifest.json
           python3 - <<'PY'
@@ -79,6 +80,31 @@ jobs:
           grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' release/apksigner.txt
           grep -qi 'Signer #1 certificate SHA-256 digest: 1d1812e72f6376a167e3d7541123ad3f74e57f6e29772e490059826260d936c5' release/apksigner.txt
           (cd release && sha256sum CloudX-Flare-v0.1.13.apk > SHA256SUMS-v0.1.13)
+
+      - name: Preserve release verification log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile
+          path = "/tmp/release-verify.log"
+          if not os.path.exists(path):
+              raise SystemExit(0)
+          data = open(path, "rb").read()
+          with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+              json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
+              request = f.name
+          try:
+              sha = subprocess.check_output([
+                  "gh", "api", "--method", "POST",
+                  f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",
+                  "--input", request, "--jq", ".sha",
+              ], text=True).strip()
+              print(f"::error title=release-verify-log::blob={sha}")
+          finally:
+              os.unlink(request)
+          PY
 
       - name: Upload release assets
         run: |
