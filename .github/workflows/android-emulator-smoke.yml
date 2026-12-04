@@ -246,6 +246,7 @@ jobs:
             emulator-ui.xml
             emulator-warp-ui.xml
             emulator-warp.txt
+            emulator-tun-probe-build.log
             emulator-tun-http.txt
             emulator-logcat.txt
             emulator-flare-diagnostics.txt
@@ -265,6 +266,7 @@ jobs:
               ("emulator-ui.xml", "emulator-ui-xml"),
               ("emulator-warp-ui.xml", "emulator-warp-ui-xml"),
               ("emulator-warp.txt", "emulator-warp-evidence"),
+              ("emulator-tun-probe-build.log", "emulator-tun-probe-build"),
               ("emulator-tun-http.txt", "emulator-tun-http"),
               ("emulator-flare-diagnostics.txt", "emulator-flare-diagnostics"),
               ("emulator-smoke.png", "emulator-screenshot"),

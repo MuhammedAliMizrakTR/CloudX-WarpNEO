@@ -197,8 +197,17 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
   fi
   rm -rf "$PROBE_DIR"
   mkdir -p "$PROBE_DIR"
-  javac --release 8 -d "$PROBE_DIR" "$GITHUB_WORKSPACE/.github/scripts/CloudXTunProbe.java"
-  "$D8" --min-api 24 --output "$PROBE_JAR" "$PROBE_DIR/CloudXTunProbe.class"
+  PROBE_BUILD_LOG="$GITHUB_WORKSPACE/emulator-tun-probe-build.log"
+  if ! javac --release 8 -d "$PROBE_DIR" "$GITHUB_WORKSPACE/.github/scripts/CloudXTunProbe.java" > "$PROBE_BUILD_LOG" 2>&1; then
+    cat "$PROBE_BUILD_LOG"
+    echo "::error::Could not compile the TUN HTTPS probe"
+    exit 1
+  fi
+  if ! "$D8" --min-api 24 --output "$PROBE_JAR" "$PROBE_DIR/CloudXTunProbe.class" >> "$PROBE_BUILD_LOG" 2>&1; then
+    cat "$PROBE_BUILD_LOG"
+    echo "::error::Could not dex the TUN HTTPS probe"
+    exit 1
+  fi
   HTTP_EVIDENCE="$GITHUB_WORKSPACE/emulator-tun-http.txt"
   printf '\n=== large HTTPS response through TUN ===\n' >> "$WARP_EVIDENCE"
   if ! adb push "$PROBE_JAR" /data/local/tmp/cloudx-tun-probe.jar > "$HTTP_EVIDENCE" 2>&1; then
