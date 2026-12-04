@@ -125,9 +125,10 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            set -euo pipefail
+            set -eu
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
             adb install -r "$APK"
+            trap 'adb logcat -d > emulator-logcat.txt 2>&1 || true' EXIT
             adb logcat -c
             adb shell am start -W -n com.neo.mualiy.larp.flare.debug/com.neo.mualiy.larp.flare.MainActivity
             sleep 20
@@ -143,6 +144,31 @@ jobs:
             fi
             adb exec-out screencap -p > emulator-smoke.png
             test -s emulator-smoke.png
+
+      - name: Preserve emulator failure log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile
+          path = "emulator-logcat.txt"
+          if not os.path.exists(path):
+              raise SystemExit(0)
+          data = open(path, "rb").read()
+          with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+              json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
+              request = f.name
+          try:
+              sha = subprocess.check_output([
+                  "gh", "api", "--method", "POST",
+                  f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",
+                  "--input", request, "--jq", ".sha",
+              ], text=True).strip()
+              print(f"::error title=emulator-logcat::blob={sha}")
+          finally:
+              os.unlink(request)
+          PY
 
       - name: Upload emulator diagnostics
         if: always()
