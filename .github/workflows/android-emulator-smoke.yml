@@ -78,7 +78,7 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
           export GOMAXPROCS=2 GOFLAGS=-p=2
-          go run ./cmd/internal/build_libbox -target android -platform android/x86_64
+          go run ./cmd/internal/build_libbox -target android -platform android/amd64
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
