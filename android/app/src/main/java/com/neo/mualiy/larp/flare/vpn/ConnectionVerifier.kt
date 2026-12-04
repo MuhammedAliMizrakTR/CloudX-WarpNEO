@@ -228,7 +228,7 @@ class ConnectionVerifier(
     private fun ensureExpectedStatus(response: HttpProbeResponse, expected: Int) {
         if (response.status != expected)
             throw ProbeException("UNEXPECTED_HTTP_STATUS",
-                "Beklenen HTTP $expected, alınan HTTP ${response.status}")
+                "Beklenen HTTP $expected, alınan HTTP ${response.status} (HTTP_${response.status})")
     }
 
     companion object {

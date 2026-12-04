@@ -78,7 +78,7 @@ class ConnectionVerifierTest {
         assertFalse(outcome.success)
         assertEquals("HTTP_PROBE_FAILED", outcome.diagnostics.failureCode)
         assertTrue("failureDetail=${outcome.diagnostics.failureDetail}",
-            outcome.diagnostics.failureDetail.contains("HTTP_503"))
+            outcome.diagnostics.failureDetail.contains("alınan HTTP 503"))
     }
 
     @Test
