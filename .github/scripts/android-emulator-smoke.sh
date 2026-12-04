@@ -4,6 +4,8 @@ set -eu
 APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
 PACKAGE="com.neo.mualiy.larp.flare.debug"
 ACTIVITY="$PACKAGE/com.neo.mualiy.larp.flare.MainActivity"
+UI="python3 $GITHUB_WORKSPACE/.github/scripts/android-emulator-ui.py"
+WARP_EVIDENCE="$GITHUB_WORKSPACE/emulator-warp.txt"
 
 cleanup() {
   adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true
@@ -38,9 +40,118 @@ fi
 
 adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -20 || true
 adb shell dumpsys package "$PACKAGE" | grep -E 'versionName|versionCode' | head -10 || true
-adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
-adb pull /sdcard/window.xml "$GITHUB_WORKSPACE/emulator-ui.xml" >/dev/null 2>&1 || true
+$UI dump "$GITHUB_WORKSPACE/emulator-ui.xml"
 echo "::endgroup::"
+
+if [ "${WARP_E2E:-false}" = "true" ]; then
+  echo "::group::WARP registration and internet smoke"
+  : > "$WARP_EVIDENCE"
+
+  $UI tap "WARP"
+  sleep 2
+  $UI tap "Yeni WARP profili oluştur"
+
+  registered=false
+  attempt=0
+  while [ "$attempt" -lt 40 ]; do
+    sleep 2
+    if $UI has-text --contains "WARP-"; then
+      registered=true
+      break
+    fi
+    if $UI has-text --contains "WARP kaydı başarısız"; then
+      $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+      echo "::error::Cloudflare WARP registration failed"
+      exit 1
+    fi
+    attempt=$((attempt + 1))
+  done
+  if [ "$registered" != "true" ]; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::Timed out waiting for WARP profile"
+    exit 1
+  fi
+  echo "WARP profile registered" | tee -a "$WARP_EVIDENCE"
+
+  $UI tap "Bağlantı"
+  sleep 2
+  $UI tap "VPN'yi başlat"
+
+  consent=false
+  attempt=0
+  while [ "$attempt" -lt 20 ]; do
+    sleep 1
+    if $UI tap "OK" "Tamam" "İzin ver" "Allow"; then
+      consent=true
+      break
+    fi
+    attempt=$((attempt + 1))
+  done
+  if [ "$consent" != "true" ]; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::VPN consent dialog not found"
+    exit 1
+  fi
+
+  connected=false
+  attempt=0
+  while [ "$attempt" -lt 45 ]; do
+    sleep 2
+    if $UI has-text "Korumasın"; then
+      connected=true
+      break
+    fi
+    if $UI has-text "Bağlantı hatası"; then
+      $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+      echo "::error::VPN reported a connection error"
+      exit 1
+    fi
+    attempt=$((attempt + 1))
+  done
+  if [ "$connected" != "true" ]; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::Timed out waiting for VPN connected state"
+    exit 1
+  fi
+  echo "VPN TUN connected; waiting for asynchronous WARP handshake" | tee -a "$WARP_EVIDENCE"
+  sleep 8
+
+  printf '\n=== ip route ===\n' >> "$WARP_EVIDENCE"
+  adb shell ip route >> "$WARP_EVIDENCE" 2>&1 || true
+  printf '\n=== ip -6 route ===\n' >> "$WARP_EVIDENCE"
+  adb shell ip -6 route >> "$WARP_EVIDENCE" 2>&1 || true
+
+  internet=false
+  attempt=0
+  while [ "$attempt" -lt 10 ]; do
+    printf '\n=== ping 1.1.1.1 attempt %s ===\n' "$attempt" >> "$WARP_EVIDENCE"
+    if adb shell ping -c 2 -w 8 1.1.1.1 >> "$WARP_EVIDENCE" 2>&1; then
+      internet=true
+      break
+    fi
+    sleep 3
+    attempt=$((attempt + 1))
+  done
+  if [ "$internet" != "true" ]; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::No internet response through the active VPN"
+    exit 1
+  fi
+
+  printf '\n=== ping 8.8.8.8 ===\n' >> "$WARP_EVIDENCE"
+  if ! adb shell ping -c 2 -w 8 8.8.8.8 >> "$WARP_EVIDENCE" 2>&1; then
+    echo "::error::Secondary internet probe failed"
+    exit 1
+  fi
+  printf '\n=== ping www.cloudflare.com ===\n' >> "$WARP_EVIDENCE"
+  if ! adb shell ping -c 2 -w 10 www.cloudflare.com >> "$WARP_EVIDENCE" 2>&1; then
+    echo "::error::DNS/internet probe failed"
+    exit 1
+  fi
+  echo "WARP VPN internet probes passed" | tee -a "$WARP_EVIDENCE"
+  $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+  echo "::endgroup::"
+fi
 
 adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt"
 if grep -E 'FATAL EXCEPTION|ANR in com\.neo\.mualiy\.larp\.flare\.debug|Fatal signal' "$GITHUB_WORKSPACE/emulator-logcat.txt"; then
