@@ -40,6 +40,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -105,7 +108,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug testDebugUnitTest
 
       - name: Upload emulator debug APK
         if: ${{ inputs.run_id == '' }}
