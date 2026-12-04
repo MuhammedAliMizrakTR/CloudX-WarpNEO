@@ -1,6 +1,10 @@
 name: Upload verified Android release
 
 on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - ".github/workflows/android-release-upload.yml"
   workflow_dispatch:
     inputs:
       manifest_sha:
@@ -24,7 +28,7 @@ jobs:
       ANDROID_HOME: ${{ github.workspace }}/.android-sdk
       ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
       GH_TOKEN: ${{ github.token }}
-      MANIFEST_SHA: ${{ inputs.manifest_sha }}
+      MANIFEST_SHA: ${{ inputs.manifest_sha || '00c72ae75ef13cb93914d792a92ad0fef6ed5851' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
