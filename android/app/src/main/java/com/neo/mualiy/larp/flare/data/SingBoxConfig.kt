@@ -15,7 +15,7 @@ object SingBoxConfig {
     ): String {
         val endpoint = EndpointParser.parse(profile.endpointHost, profile.endpointPort)
         val root = JSONObject()
-        root.put("log", JSONObject().put("level", "info").put("timestamp", true))
+        root.put("log", JSONObject().put("level", "debug").put("timestamp", true))
         root.put("dns", JSONObject().apply {
             put("servers", JSONArray().apply {
                 // Yalnızca WARP/proxy uç noktalarını çözen fiziksel ağ DNS'i.

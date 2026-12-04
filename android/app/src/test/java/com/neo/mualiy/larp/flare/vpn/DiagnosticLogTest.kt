@@ -9,11 +9,15 @@ class DiagnosticLogTest {
     @Test
     fun redactsKeysPasswordsAndSubscriptionTokens() {
         val text = DiagnosticLog.sanitize(
-            "private_key=SUPERSECRET password=hello token=abc https://user:pass@example.com/sub?token=abc",
+            "private_key=SUPERSECRET password=hello token=abc " +
+                "\"private_key\":\"JSONSECRET\" Authorization: Bearer AUTH " +
+                "https://user:pass@example.com/sub?token=abc",
         )
         assertFalse(text.contains("SUPERSECRET"))
+        assertFalse(text.contains("JSONSECRET"))
         assertFalse(text.contains("hello"))
         assertFalse(text.contains("user:pass"))
+        assertFalse(text.contains("AUTH"))
         assertFalse(text.contains("token=abc"))
         assertTrue(text.contains("[redacted]"))
     }

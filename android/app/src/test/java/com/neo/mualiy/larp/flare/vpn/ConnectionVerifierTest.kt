@@ -37,8 +37,10 @@ class ConnectionVerifierTest {
         assertEquals("203.0.113.10", outcome.diagnostics.exitIp)
         assertEquals(204, outcome.diagnostics.httpStatus)
         assertEquals(42, outcome.diagnostics.udpLatencyMs)
-        assertEquals(listOf("ip", "http", "udp"), outcome.diagnostics.checks.map { it.name })
+        assertEquals(listOf("physical-ip", "physical-url", "ip", "http", "udp"),
+            outcome.diagnostics.checks.map { it.name })
         assertTrue(calls.indexOf("udp") > calls.indexOf("vpn-$url"))
+        assertEquals(listOf("physical-$ip", "physical-$url", "vpn-$ip", "vpn-$url"), calls.dropLast(1))
         assertEquals("Bağlantı doğrulandı", stages.last())
     }
 
@@ -123,12 +125,15 @@ class ConnectionVerifierTest {
 
     @Test
     fun fallbackEndpointsCanRecoverAndAllFailuresAreLoggedInDetail() {
-        val ipEndpoints = listOf("https://ip.test/fail", "https://ip.test/ok")
-        val urlEndpoints = listOf("https://url.test/fail", "https://url.test/ok")
+        val ipEndpoints = listOf("https://physical-ip.test/fail", "https://physical-ip.test/ok",
+            "https://ip.test/ok")
+        val urlEndpoints = listOf("https://physical-url.test/fail", "https://physical-url.test/ok",
+            "https://url.test/ok")
         val stunServers = listOf("stun-fail.test:3478", "stun-ok.test:3478")
         val http = object : HttpProbe {
             override fun get(url: String, socksPort: Int?): HttpProbeResponse = when {
                 url.endsWith("/fail") -> response(503, "")
+                url.startsWith("https://physical-ip") -> response(200, "ip=192.0.2.10\n")
                 url.contains("ip.test") -> response(200, "ip=203.0.113.10\n")
                 else -> response(204, "")
             }
@@ -143,7 +148,9 @@ class ConnectionVerifierTest {
 
         assertTrue(outcome.success)
         assertEquals("203.0.113.10", outcome.diagnostics.exitIp)
-        assertEquals(3, outcome.diagnostics.checks.size)
+        assertEquals(listOf("physical-ip", "physical-url", "ip", "http", "udp"),
+            outcome.diagnostics.checks.map { it.name })
+        assertTrue(outcome.diagnostics.failureDetail.isBlank())
     }
 
     @Test

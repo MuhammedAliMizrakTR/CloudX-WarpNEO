@@ -116,8 +116,10 @@ object DiagnosticLog {
 
     internal fun sanitize(value: String, limit: Int = MAX_LINE_CHARS): String {
         var text = value.replace('\r', ' ').replace('\n', ' ')
-        text = Regex("(?i)(private[_-]?key|password|passwd|secret|token|uuid|username)\\s*[=:]\\s*[^\\s,;}]+")
+        text = Regex("(?i)[\"']?(private[_-]?key|password|passwd|secret|token|uuid|username)[\"']?\\s*[=:]\\s*[\"']?[^\\s,;}]+")
             .replace(text, "${'$'}1=[redacted]")
+        text = Regex("(?i)(authorization\\s*[:=]\\s*)(?:bearer\\s+)?[^\\s,;}]+")
+            .replace(text, "${'$'}1[redacted]")
         text = Regex("(?i)(https?://)[^/\\s@]+@").replace(text, "${'$'}1[redacted]@")
         text = Regex("(?i)([?&](?:token|key|password|secret|auth)=)[^&\\s]+")
             .replace(text, "${'$'}1[redacted]")
