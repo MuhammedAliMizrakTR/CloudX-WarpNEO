@@ -184,28 +184,36 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     exit 1
   fi
 
-  # Speedtest tipi aktarımı TCP segmentlerine dayanır. 32 KB'lık istek, TUN
-  # MTU'si WARP iç MTU'sundan büyükken takılıyorsa HTTP yanıtı üretmez.
-  if ! adb shell 'command -v nc >/dev/null 2>&1'; then
-    echo "::error::nc is required for the TUN TCP regression probe"
+  # Speedtest tipi aktarımı TCP segmentlerine dayanır. Android shell içinde
+  # çalışan küçük Java probe'u HTTPS üzerinden en az 64 KB indirerek büyük
+  # TCP aktarımını TUN üzerinden doğrular. nc/80 kontrolü bazı ağlarda
+  # güvenilir olduğundan emülatör smoke testinde kullanılmaz.
+  PROBE_DIR="${RUNNER_TEMP:-/tmp}/cloudx-tun-probe"
+  PROBE_JAR="$PROBE_DIR/cloudx-tun-probe.jar"
+  D8=$(find "$ANDROID_HOME/build-tools" -type f -name d8 | sort -V | tail -1)
+  if [ -z "$D8" ] || [ ! -x "$D8" ]; then
+    echo "::error::Android d8 was not found"
     exit 1
   fi
-  PAD=$(head -c 32768 /dev/zero | tr '\0' 'A')
+  rm -rf "$PROBE_DIR"
+  mkdir -p "$PROBE_DIR"
+  javac --release 8 -d "$PROBE_DIR" "$GITHUB_WORKSPACE/.github/scripts/CloudXTunProbe.java"
+  "$D8" --min-api 24 --output "$PROBE_JAR" "$PROBE_DIR/CloudXTunProbe.class"
   HTTP_EVIDENCE="$GITHUB_WORKSPACE/emulator-tun-http.txt"
-  printf '\n=== large TCP/HTTP through TUN ===\n' >> "$WARP_EVIDENCE"
-  adb shell "printf 'GET / HTTP/1.0\r\nHost: cp.cloudflare.com\r\nX-Pad: $PAD\r\nConnection: close\r\n\r\n' | nc -w 15 cp.cloudflare.com 80" > "$HTTP_EVIDENCE" 2>&1 || true
-  # Android nc, HTTP yanıtından sonra sunucu bağlantıyı kapatmayana kadar
-  # bekleyebilir. Gövde indirildiğini header/body uzunluklarıyla doğrula.
-  if ! grep -q 'HTTP/' "$HTTP_EVIDENCE"; then
+  printf '\n=== large HTTPS response through TUN ===\n' >> "$WARP_EVIDENCE"
+  if ! adb push "$PROBE_JAR" /data/local/tmp/cloudx-tun-probe.jar > "$HTTP_EVIDENCE" 2>&1; then
     cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
-    echo "::error::Large TCP/HTTP probe through TUN failed"
+    echo "::error::Could not install the TUN HTTPS probe"
+    exit 1
+  fi
+  if ! adb shell dalvikvm -cp /data/local/tmp/cloudx-tun-probe.jar CloudXTunProbe \
+      https://github.com/MuhammedAliMizrakTR/CloudX-WarpNEO 65536 >> "$HTTP_EVIDENCE" 2>&1; then
+    cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+    echo "::error::Large HTTPS transfer through TUN failed"
     exit 1
   fi
   cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
-  if ! grep -q 'HTTP/' "$HTTP_EVIDENCE"; then
-    echo "::error::Large TCP/HTTP probe returned no HTTP status through TUN"
-    exit 1
-  fi
+  grep -q 'TUN_HTTPS_OK status=2.. bytes=65536' "$HTTP_EVIDENCE"
 
   echo "WARP VPN internet probes passed" | tee -a "$WARP_EVIDENCE"
   $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"

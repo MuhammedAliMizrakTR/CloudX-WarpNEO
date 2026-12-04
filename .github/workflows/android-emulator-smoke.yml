@@ -7,6 +7,7 @@ on:
       - ".github/workflows/android-emulator-smoke.yml"
       - ".github/scripts/android-emulator-smoke.sh"
       - ".github/scripts/android-emulator-ui.py"
+      - ".github/scripts/CloudXTunProbe.java"
       - "android/**"
       - "tests/fixtures/singbox-endpoint.json"
   workflow_dispatch:
@@ -245,6 +246,7 @@ jobs:
             emulator-ui.xml
             emulator-warp-ui.xml
             emulator-warp.txt
+            emulator-tun-http.txt
             emulator-logcat.txt
             emulator-flare-diagnostics.txt
             emulator-smoke.png
@@ -263,6 +265,7 @@ jobs:
               ("emulator-ui.xml", "emulator-ui-xml"),
               ("emulator-warp-ui.xml", "emulator-warp-ui-xml"),
               ("emulator-warp.txt", "emulator-warp-evidence"),
+              ("emulator-tun-http.txt", "emulator-tun-http"),
               ("emulator-flare-diagnostics.txt", "emulator-flare-diagnostics"),
               ("emulator-smoke.png", "emulator-screenshot"),
               ("emulator-logcat.txt", "emulator-logcat"),
