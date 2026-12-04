@@ -77,32 +77,32 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
             val routeAddress4 = if (modernApi) {
                 val routes = options.inet4RouteAddress
                 collectTunItems(TUN_MAX_ROUTES, "IPv4 routeAddress", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val routeAddress6 = if (modernApi) {
                 val routes = options.inet6RouteAddress
                 collectTunItems(TUN_MAX_ROUTES, "IPv6 routeAddress", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val routeRange4 = if (!modernApi) {
                 val routes = options.inet4RouteRange
                 collectTunItems(TUN_MAX_ROUTES, "IPv4 routeRange", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val routeRange6 = if (!modernApi) {
                 val routes = options.inet6RouteRange
                 collectTunItems(TUN_MAX_ROUTES, "IPv6 routeRange", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val excludes4 = if (modernApi) {
                 val routes = options.inet4RouteExcludeAddress
                 collectTunItems(TUN_MAX_ROUTES, "IPv4 rota haricleri", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val excludes6 = if (modernApi) {
                 val routes = options.inet6RouteExcludeAddress
                 collectTunItems(TUN_MAX_ROUTES, "IPv6 rota haricleri", routes::hasNext,
-                    routes::next) { it.toTunPrefix() }
+                    routes::next).map { it.toTunPrefix() }
             } else emptyList()
             val plan = planTunRoutes(
                 sdkInt = Build.VERSION.SDK_INT,
