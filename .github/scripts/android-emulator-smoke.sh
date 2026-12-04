@@ -38,6 +38,8 @@ fi
 
 adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -20 || true
 adb shell dumpsys package "$PACKAGE" | grep -E 'versionName|versionCode' | head -10 || true
+adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+adb pull /sdcard/window.xml "$GITHUB_WORKSPACE/emulator-ui.xml" >/dev/null 2>&1 || true
 echo "::endgroup::"
 
 adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt"

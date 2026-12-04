@@ -223,7 +223,41 @@ jobs:
           name: android-emulator-smoke-diagnostics
           path: |
             emulator-install.log
+            emulator-ui.xml
             emulator-logcat.txt
             emulator-smoke.png
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Publish emulator smoke evidence
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile
+          evidence = [
+              ("emulator-install.log", "emulator-install-log"),
+              ("emulator-ui.xml", "emulator-ui-xml"),
+              ("emulator-smoke.png", "emulator-screenshot"),
+              ("emulator-logcat.txt", "emulator-logcat"),
+          ]
+          for path, label in evidence:
+              if not os.path.exists(path):
+                  continue
+              data = open(path, "rb").read()
+              if path == "emulator-logcat.txt":
+                  data = b"\n".join(data.splitlines()[-3000:]) + b"\n"
+              with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+                  json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
+                  request = f.name
+              try:
+                  sha = subprocess.check_output([
+                      "gh", "api", "--method", "POST",
+                      f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",
+                      "--input", request, "--jq", ".sha",
+                  ], text=True).strip()
+                  print(f"::notice title={label}::blob={sha}")
+              finally:
+                  os.unlink(request)
+          PY
