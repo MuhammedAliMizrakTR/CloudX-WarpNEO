@@ -216,7 +216,7 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     exit 1
   fi
   if ! adb shell dalvikvm -cp /data/local/tmp/cloudx-tun-probe.jar CloudXTunProbe \
-      https://github.com/MuhammedAliMizrakTR/CloudX-WarpNEO 65536 >> "$HTTP_EVIDENCE" 2>&1; then
+      https://www.cloudflare.com/ 65536 >> "$HTTP_EVIDENCE" 2>&1; then
     cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
     echo "::error::Large HTTPS transfer through TUN failed"
     exit 1
