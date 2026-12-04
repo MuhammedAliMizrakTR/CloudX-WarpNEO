@@ -33,8 +33,10 @@ def dump(path):
 def matches(node, needles, contains):
     values = [node.attrib.get("text", ""), node.attrib.get("content-desc", "")]
     for value in values:
+        folded_value = value.casefold()
         for needle in needles:
-            if (needle in value) if contains else (value == needle):
+            folded_needle = needle.casefold()
+            if (folded_needle in folded_value) if contains else (folded_value == folded_needle):
                 return True
     return False
 
