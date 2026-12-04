@@ -187,6 +187,9 @@ jobs:
           script: |
             set -x
             set -eu
+            printf 'workflow_root=%s\n' "$GITHUB_WORKSPACE"
+            pwd
+            ls -la "$GITHUB_WORKSPACE"
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
             trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
             echo "::group::install"
