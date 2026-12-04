@@ -153,7 +153,12 @@ jobs:
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
             trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
             echo "::group::install"
-            adb install -r "$APK"
+            if ! adb install -r "$APK" > "$GITHUB_WORKSPACE/emulator-install.log" 2>&1; then
+              cat "$GITHUB_WORKSPACE/emulator-install.log"
+              echo "::error::adb install failed"
+              exit 1
+            fi
+            cat "$GITHUB_WORKSPACE/emulator-install.log"
             echo "::endgroup::"
             adb logcat -c
             echo "::group::launch"
@@ -184,10 +189,13 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64, json, os, subprocess, tempfile
-          path = "emulator-logcat.txt"
-          if not os.path.exists(path):
+          parts = []
+          for path in ("emulator-install.log", "emulator-logcat.txt"):
+              if os.path.exists(path):
+                  parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
+          if not parts:
               raise SystemExit(0)
-          data = open(path, "rb").read()
+          data = b"\n".join(parts)
           with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
               json.dump({"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"}, f)
               request = f.name
