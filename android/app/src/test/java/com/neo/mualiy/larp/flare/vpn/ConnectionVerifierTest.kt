@@ -12,8 +12,8 @@ class ConnectionVerifierTest {
 
     private fun verifier(
         http: HttpProbe,
-        stun: StunProbe = StunProbe { StunProbeResponse("203.0.113.20:5000", 42) },
-    ) = ConnectionVerifier(http, stun, listOf(ip), listOf(url), listOf(stun))
+        stunProbe: StunProbe = StunProbe { StunProbeResponse("203.0.113.20:5000", 42) },
+    ) = ConnectionVerifier(http, stunProbe, listOf(ip), listOf(url), listOf(stun))
 
     @Test
     fun connectsOnlyAfterIpHttpAndUdpPass() {
