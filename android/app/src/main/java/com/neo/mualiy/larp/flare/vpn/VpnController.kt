@@ -33,13 +33,15 @@ object VpnController {
             val file = File(context.cacheDir, "flare-config.json")
             file.writeText(SingBoxConfig.build(profile, proxy, probePort))
             val uotFile = File(context.cacheDir, "flare-config-uot.json")
-            if (proxy != null && proxy.scheme.lowercase() in setOf("ss", "socks5", "socks5h", "socks")) {
+            val uotPath = if (proxy != null &&
+                proxy.scheme.lowercase() in setOf("ss", "socks5", "socks5h", "socks")) {
                 uotFile.writeText(SingBoxConfig.build(profile, proxy, probePort, udpOverTcp = true))
                 uotFile.absolutePath
             } else {
                 uotFile.delete()
                 ""
             }
+            file.absolutePath to uotPath
         }
         startedAt = System.currentTimeMillis()
         VpnRuntime.report(VpnState.CONNECTING, "Tünel kuruluyor…")

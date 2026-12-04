@@ -208,7 +208,7 @@ class ConnectionVerifier(
                 throw cancelled
             } catch (error: Throwable) {
                 if (error is InterruptedException || error is InterruptedIOException)
-                    throw CancellationException("Verification cancelled", error)
+                    throw CancellationException("Verification cancelled").apply { initCause(error) }
                 val duration = ((System.nanoTime() - started) / 1_000_000L).coerceAtLeast(0)
                 elapsed += duration
                 val step = errorStep(name, error)
