@@ -113,12 +113,7 @@ jobs:
           if ! ./gradlew --no-daemon assembleDebug testDebugUnitTest; then
             echo "::error title=unit-test-failures::Gradle tests failed"
             find app/build/test-results -name '*.xml' -type f -print 2>/dev/null || true
-            python3 -c 'import glob, xml.etree.ElementTree as ET
-            cases = [(path, case) for path in glob.glob("app/build/test-results/**/*.xml", recursive=True) for case in ET.parse(path).getroot().iter("testcase")]
-            for path, case in cases:
-                for failure in list(case.findall("failure")) + list(case.findall("error")):
-                    print(case.attrib, failure.attrib)
-                    print(failure.text or "")'
+            python3 -c "import glob, xml.etree.ElementTree as ET; cases = [(path, case) for path in glob.glob('app/build/test-results/**/*.xml', recursive=True) for case in ET.parse(path).getroot().iter('testcase')]; [print(case.attrib, failure.attrib, failure.text or '') for path, case in cases for failure in list(case.findall('failure')) + list(case.findall('error'))]"
             exit 1
           fi
 
