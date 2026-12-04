@@ -6,6 +6,11 @@ on:
     paths:
       - ".github/workflows/android-emulator-smoke.yml"
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional previous successful smoke run ID with debug APK artifact"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -66,8 +71,18 @@ jobs:
         run: |
           sdkmanager "platforms;android-37.1" "platforms;android-24" "platforms;android-21" "build-tools;36.0.0" "build-tools;37.0.0" "ndk;28.0.13004108"
 
+      - name: Download previous emulator debug APK
+        if: ${{ inputs.run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: CloudX-Flare-emulator-debug
+          path: android/app/build/outputs/apk/debug
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
       - name: Build x86_64 libbox and debug APK
         id: build
+        if: ${{ inputs.run_id == '' }}
         timeout-minutes: 60
         run: |
           set -euo pipefail
@@ -83,6 +98,15 @@ jobs:
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
           ./gradlew --no-daemon assembleDebug
+
+      - name: Upload emulator debug APK
+        if: ${{ inputs.run_id == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudX-Flare-emulator-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Preserve smoke build failure log
         if: failure()
@@ -127,23 +151,31 @@ jobs:
           script: |
             set -eu
             APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk"
+            trap 'adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true' EXIT
+            echo "::group::install"
             adb install -r "$APK"
-            trap 'adb logcat -d > emulator-logcat.txt 2>&1 || true' EXIT
+            echo "::endgroup::"
             adb logcat -c
+            echo "::group::launch"
             adb shell am start -W -n com.neo.mualiy.larp.flare.debug/com.neo.mualiy.larp.flare.MainActivity
+            echo "::endgroup::"
             sleep 20
-            PID=$(adb shell pidof com.neo.mualiy.larp.flare.debug)
-            test -n "$PID"
+            PID=$(adb shell pidof com.neo.mualiy.larp.flare.debug || true)
             echo "app_pid=$PID"
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -20
-            adb shell dumpsys package com.neo.mualiy.larp.flare.debug | grep -E 'versionName|versionCode' | head -10
-            adb logcat -d > emulator-logcat.txt
-            if grep -E 'FATAL EXCEPTION|ANR in com\.neo\.mualiy\.larp\.flare\.debug|Fatal signal' emulator-logcat.txt; then
-              echo "Fatal emulator log entry detected" >&2
+            if [ -z "$PID" ]; then
+              adb shell ps -A | grep -E 'flare|CloudX' || true
+              echo "::error::App process not found after launch"
               exit 1
             fi
-            adb exec-out screencap -p > emulator-smoke.png
-            test -s emulator-smoke.png
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -20 || true
+            adb shell dumpsys package com.neo.mualiy.larp.flare.debug | grep -E 'versionName|versionCode' | head -10 || true
+            adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt"
+            if grep -E 'FATAL EXCEPTION|ANR in com\.neo\.mualiy\.larp\.flare\.debug|Fatal signal' "$GITHUB_WORKSPACE/emulator-logcat.txt"; then
+              echo "::error::Fatal emulator log entry detected"
+              exit 1
+            fi
+            adb exec-out screencap -p > "$GITHUB_WORKSPACE/emulator-smoke.png"
+            test -s "$GITHUB_WORKSPACE/emulator-smoke.png"
 
       - name: Preserve emulator failure log
         if: failure()
