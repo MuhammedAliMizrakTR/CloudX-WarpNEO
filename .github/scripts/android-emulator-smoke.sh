@@ -125,16 +125,25 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     echo "::error::Connected UI is missing verification evidence"
     exit 1
   fi
+  # UIAutomator ekran görüntüsündeki metinler yalnızca ekranda görünenleri
+  # içerir. Çıkış IP'si bazen ilk doğrulamadan sonra görünürlükten çıkar;
+  # kanıtı sağlam tutmak için uygulamanın kendi günlüğünden de doğrula.
+  FLARE_LOG="$GITHUB_WORKSPACE/emulator-flare-vpn.log"
+  : > "$FLARE_LOG"
+  adb logcat -d -s FlareVPN:D '*:S' > "$FLARE_LOG" 2>&1 || true
+  for evidence in '[verify-success]' 'http=204' 'udp=' 'exit='; do
+    if ! grep -Fq "$evidence" "$FLARE_LOG"; then
+      echo "::error::Missing VPN verification log evidence: $evidence"
+      exit 1
+    fi
+    echo "verification log evidence: $evidence" | tee -a "$WARP_EVIDENCE"
+  done
+
   adb shell input swipe 500 1500 500 500 300 >/dev/null 2>&1 || true
   sleep 1
   $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
-  for evidence in "Çıkış IP:" "HTTPS/204: HTTP 204" "UDP/STUN:"; do
-    if ! $UI has-text --contains "$evidence"; then
-      echo "::error::Missing connection verification evidence: $evidence"
-      exit 1
-    fi
-    echo "verification evidence: $evidence" | tee -a "$WARP_EVIDENCE"
-  done
+  $UI has-text --contains "HTTPS/204: HTTP 204"
+  $UI has-text --contains "UDP/STUN:"
 
   printf '\n=== ip route ===\n' >> "$WARP_EVIDENCE"
   adb shell ip route >> "$WARP_EVIDENCE" 2>&1 || true
