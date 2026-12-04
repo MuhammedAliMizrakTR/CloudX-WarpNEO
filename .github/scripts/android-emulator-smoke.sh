@@ -169,28 +169,33 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     exit 1
   fi
 
-  # Küçük ICMP paketleri geçebilirken TUN MTU'su WARP iç MTU'sundan büyükse
-  # büyük paketler WireGuard kapsülünde kaybolur. 1400 bayt yük, 1280 TUN
-  # sınırında Android tarafından parçalanmalı ve hala yanıt vermelidir.
-  printf '\n=== large ping through TUN (1400-byte payload) ===\n' >> "$WARP_EVIDENCE"
-  if ! adb shell ping -c 2 -w 10 -s 1400 1.1.1.1 >> "$WARP_EVIDENCE" 2>&1; then
-    echo "::error::Large-packet TUN probe failed; check TUN/WARP MTU handling"
+  # 1200 bayt yük 1280 TUN sınırının altında kalır ve parçalanma gerektirmez.
+  printf '\n=== unfragmented large ping through TUN (1200-byte payload) ===\n' >> "$WARP_EVIDENCE"
+  if ! adb shell ping -c 2 -w 10 -s 1200 1.1.1.1 >> "$WARP_EVIDENCE" 2>&1; then
+    echo "::error::Unfragmented large-packet TUN probe failed"
     exit 1
   fi
 
-  if adb shell 'command -v nc >/dev/null 2>&1'; then
-    printf '\n=== TCP/HTTP through TUN ===\n' >> "$WARP_EVIDENCE"
-    if ! adb shell "printf 'GET / HTTP/1.0\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n' | nc -w 10 cp.cloudflare.com 80" >> "$WARP_EVIDENCE" 2>&1; then
-      echo "::error::TCP/HTTP probe through TUN failed"
-      exit 1
-    fi
-    if ! grep -q 'HTTP/' "$WARP_EVIDENCE"; then
-      echo "::error::TCP/HTTP probe returned no HTTP status through TUN"
-      exit 1
-    fi
-  else
-    printf '\n=== TCP/HTTP through TUN skipped: nc unavailable ===\n' >> "$WARP_EVIDENCE"
+  # Speedtest tipi aktarımı TCP segmentlerine dayanır. 32 KB'lık istek, TUN
+  # MTU'si WARP iç MTU'sundan büyükken takılıyorsa HTTP yanıtı üretmez.
+  if ! adb shell 'command -v nc >/dev/null 2>&1'; then
+    echo "::error::nc is required for the TUN TCP regression probe"
+    exit 1
   fi
+  PAD=$(head -c 32768 /dev/zero | tr '\0' 'A')
+  HTTP_EVIDENCE="$GITHUB_WORKSPACE/emulator-tun-http.txt"
+  printf '\n=== large TCP/HTTP through TUN ===\n' >> "$WARP_EVIDENCE"
+  if ! adb shell "printf 'GET / HTTP/1.0\r\nHost: cp.cloudflare.com\r\nX-Pad: $PAD\r\nConnection: close\r\n\r\n' | nc -w 15 cp.cloudflare.com 80" > "$HTTP_EVIDENCE" 2>&1; then
+    cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+    echo "::error::Large TCP/HTTP probe through TUN failed"
+    exit 1
+  fi
+  cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+  if ! grep -q 'HTTP/' "$HTTP_EVIDENCE"; then
+    echo "::error::Large TCP/HTTP probe returned no HTTP status through TUN"
+    exit 1
+  fi
+
   echo "WARP VPN internet probes passed" | tee -a "$WARP_EVIDENCE"
   $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
   echo "::endgroup::"
