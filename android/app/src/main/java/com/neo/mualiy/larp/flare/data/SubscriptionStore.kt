@@ -65,9 +65,37 @@ object SubscriptionStore {
             val o = arr.getJSONObject(i)
             if (o.optString("name") == name) {
                 o.put("last_fetch", System.currentTimeMillis()); o.put("count", count)
+                o.remove("last_error")
             }
         }
         data.put("subscriptions", arr); persist()
+    }
+
+    @Synchronized
+    fun markFailed(name: String, error: String) {
+        val arr = data.optJSONArray("subscriptions") ?: return
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optString("name") == name) {
+                o.put("last_fetch", System.currentTimeMillis())
+                o.put("last_error", error.take(300))
+            }
+        }
+        data.put("subscriptions", arr); persist()
+    }
+
+    @Synchronized
+    fun countryCache(): Map<String, String> {
+        val obj = data.optJSONObject("geo_cache") ?: return emptyMap()
+        return buildMap { obj.keys().forEach { key -> put(key, obj.optString(key)) } }
+    }
+
+    @Synchronized
+    fun cacheCountries(values: Map<String, String>) {
+        if (values.isEmpty()) return
+        val obj = data.optJSONObject("geo_cache") ?: JSONObject()
+        values.forEach { (ip, code) -> if (code.isNotBlank()) obj.put(ip, code) }
+        data.put("geo_cache", obj); persist()
     }
 
     @Synchronized

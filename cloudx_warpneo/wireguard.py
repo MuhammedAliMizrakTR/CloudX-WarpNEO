@@ -15,11 +15,12 @@ Protokol referansi: WireGuard whitepaper + wireguard-go
 from __future__ import annotations
 
 import base64
+import ipaddress
 import os
 import struct
 import time
 from dataclasses import asdict, dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from . import crypto
 
@@ -84,6 +85,56 @@ def valid_public_key(text: str) -> bool:
         return False
 
 
+def normalize_address(value: str, default: str = "") -> str:
+    """WireGuard/sing-box netip.Prefix için çıplak IP'yi CIDR'ye çevirir."""
+    text = str(value or "").strip()
+    if not text:
+        return default
+    try:
+        return str(ipaddress.ip_interface(text))
+    except ValueError:
+        return text
+
+
+def parse_endpoint(host: str, port: int = 2408) -> Tuple[str, int]:
+    """Cloudflare'in ``IPv4:0:2408`` gibi endpoint metinlerini temizler."""
+    value = str(host or "").strip().strip("\"'")
+    fallback = int(port or 2408)
+    if not value:
+        return "", fallback
+    if value.startswith("["):
+        close = value.find("]")
+        if close > 0:
+            suffix = value[close + 1:].lstrip(":")
+            try:
+                candidate = int(suffix)
+                if 1 <= candidate <= 65535:
+                    fallback = candidate
+            except ValueError:
+                pass
+            return value[1:close], fallback
+    parts = value.split(":")
+    if len(parts) >= 2 and "." in parts[0]:
+        try:
+            candidate = int(parts[-1])
+            if 1 <= candidate <= 65535:
+                fallback = candidate
+        except ValueError:
+            pass
+        return parts[0], fallback
+    if len(parts) == 2:
+        try:
+            candidate = int(parts[1])
+            if 1 <= candidate <= 65535:
+                fallback = candidate
+        except ValueError:
+            pass
+        return parts[0], fallback
+    if value.endswith(":0"):
+        value = value[:-2]
+    return value, fallback
+
+
 def clamp_private_key(text: str) -> str:
     """Anahtari WireGuard clamp kurallarina uydur (bazukali/elle yazilmis)."""
     raw = bytearray(b64decode(text))
@@ -127,13 +178,19 @@ class WireGuardProfile:
     def addresses(self) -> List[str]:
         out = []
         if self.address_v4:
-            out.append(self.address_v4)
+            out.append(normalize_address(self.address_v4, "172.16.0.2/32"))
         if self.address_v6:
-            out.append(self.address_v6)
-        return out
+            out.append(normalize_address(self.address_v6, "2606:4700:110::1/128"))
+        return out or [normalize_address(self.address_v4, "172.16.0.2/32")]
+
+    def endpoint_parts(self) -> Tuple[str, int]:
+        return parse_endpoint(self.endpoint_host, self.endpoint_port)
 
     def endpoint(self) -> str:
-        return "%s:%d" % (self.endpoint_host, self.endpoint_port)
+        host, port = self.endpoint_parts()
+        if ":" in host and not host.startswith("["):
+            return "[%s]:%d" % (host, port)
+        return "%s:%d" % (host, port)
 
     def to_wgquick(self, table: str = "off", fwmark: Optional[str] = None) -> str:
         """wg-quick uyumlu ``.conf`` metni."""

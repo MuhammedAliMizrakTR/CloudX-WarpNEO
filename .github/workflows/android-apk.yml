@@ -5,6 +5,7 @@ on:
     branches: ["arena/**"]
     paths:
       - "android/**"
+      - "tests/fixtures/singbox-*.json"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
@@ -82,6 +83,8 @@ jobs:
             git clone --depth 1 --branch "$SING_BOX_VERSION" \
               https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
             cd "$RUNNER_TEMP/sing-box"
+            # Üretilen endpoint şemasını resmi sing-box v1.14.7 ile doğrula.
+            go run -tags with_wireguard,with_gvisor,with_quic,with_utls ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
             go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
             go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
             # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
@@ -107,7 +110,9 @@ jobs:
       - name: Build release APK
         working-directory: android
         run: |
-          if ! ./gradlew --no-daemon --stacktrace assembleRelease > /tmp/gradle-build.log 2>&1; then
+          if ! ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleRelease > /tmp/gradle-build.log 2>&1; then
+            # Birim testi hata ayrıntılarını runner logunda görünür bırak.
+            python3 -c 'import html,re,xml.etree.ElementTree as E; from pathlib import Path; log=Path("/tmp/gradle-build.log").read_text(errors="replace"); msgs=re.findall(r"(?m)^.*(?:FAILED|AssertionError|Caused by:).*$",log); detail="\n".join(msgs[-20:]).replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print("::error::GRADLE_TEST "+detail[:3500]) if msgs else None; paths=list(Path("app/build").glob("**/*.xml")); print("::error::TEST_XML "+",".join(str(p) for p in paths[:20])); [(print("::error::%s.%s: %s"%(c.get("classname"),c.get("name"),html.unescape(f.get("message") or f.text or "test failure").replace("%","%25").replace("\r","%0D").replace("\n","%0A")[:3500]))) for p in paths for c in E.parse(p).getroot().iter("testcase") for f in c.findall("failure")]' || true
             # GitHub annotation mesajı 4 KB'la sınırlıdır; her Kotlin hatasını ayrı yaz.
             grep -E '^e:' /tmp/gradle-build.log | while IFS= read -r line; do
               msg="${line//'%'/'%25'}"; msg="${msg//$'\r'/'%0D'}"; msg="${msg//$'\n'/'%0A'}"
@@ -127,15 +132,15 @@ jobs:
           APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK"
           mkdir -p android/dist
-          cp "$APK" "android/dist/CloudX-Flare-v0.1.0-unsigned.apk"
-          (cd android/dist && sha256sum CloudX-Flare-v0.1.0-unsigned.apk > SHA256SUMS)
+          cp "$APK" "android/dist/CloudX-Flare-v0.1.12-unsigned.apk"
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.12-unsigned.apk > SHA256SUMS)
 
       - name: Upload APK for local signing
         uses: actions/upload-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: |
-            android/dist/CloudX-Flare-v0.1.0-unsigned.apk
+            android/dist/CloudX-Flare-v0.1.12-unsigned.apk
             android/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -149,5 +154,7 @@ jobs:
             /tmp/libbox-build.log
             /tmp/gradle-build.log
             /tmp/libbox-classes.jar
+            android/app/build/test-results/testDebugUnitTest
+            android/app/build/reports/tests/testDebugUnitTest
           if-no-files-found: ignore
           retention-days: 7

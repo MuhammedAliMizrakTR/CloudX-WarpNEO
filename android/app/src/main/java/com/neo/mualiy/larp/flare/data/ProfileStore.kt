@@ -67,16 +67,15 @@ object ProfileStore {
         val addresses = field("Address").split(',').map { it.trim() }
         val dns = field("DNS").split(',').firstOrNull { it.contains('.') || it.contains(':') }
             ?: "1.1.1.1"
-        val endpoint = field("Endpoint")
-        val host = endpoint.substringBeforeLast(':', endpoint)
-        val port = endpoint.substringAfterLast(':', "2408").toIntOrNull() ?: 2408
+        val endpoint = EndpointParser.parse(field("Endpoint"))
         val profile = WarpProfile(
             id = java.util.UUID.randomUUID().toString().take(12),
-            name = name.ifBlank { "ice-aktarilan" },
+            name = name.ifBlank { "içe aktarılan" },
             privateKey = field("PrivateKey"),
             addressV4 = addresses.firstOrNull { it.contains('.') } ?: "172.16.0.2/32",
             addressV6 = addresses.firstOrNull { it.contains(':') } ?: "2606:4700:110::1/128",
-            peerPublicKey = field("PublicKey"), endpointHost = host, endpointPort = port,
+            peerPublicKey = field("PublicKey"),
+            endpointHost = endpoint.host, endpointPort = endpoint.port,
         )
         save(profile)
         return profile

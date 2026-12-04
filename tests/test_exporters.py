@@ -55,24 +55,49 @@ class ExportTestCase(unittest.TestCase):
     def test_singbox(self):
         text = export(self.record, "singbox", ExportOptions())
         config = json.loads(text)
-        warp = config["outbounds"][0]
+        warp = config["endpoints"][0]
+        peer = warp["peers"][0]
         self.assertEqual(warp["type"], "wireguard")
-        self.assertEqual(warp["server"], "162.159.192.1")
-        self.assertEqual(warp["server_port"], 2408)
+        self.assertEqual(warp["tag"], "warp-out")
+        self.assertEqual(peer["address"], "162.159.192.1")
+        self.assertEqual(peer["port"], 2408)
+        self.assertEqual(peer["public_key"], WARP_PEER_PUBLIC_KEY)
+        self.assertEqual(peer["allowed_ips"], ["0.0.0.0/0", "::/0"])
+        self.assertEqual(peer["reserved"], [0, 0, 0])
         self.assertEqual(warp["private_key"], self.record.profile.private_key)
-        self.assertEqual(warp["peer_public_key"], WARP_PEER_PUBLIC_KEY)
-        self.assertEqual(warp["local_address"],
+        self.assertEqual(warp["address"],
                          ["172.16.0.2/32", "2606:4700:110:aaaa::1/128"])
-        self.assertEqual(config["route"]["final"], "warp")
-        self.assertEqual(config["inbounds"][0]["type"], "tun")
+        self.assertNotIn("server", warp)
+        self.assertEqual(config["route"]["final"], "warp-out")
+        warp_dns = next(server for server in config["dns"]["servers"]
+                        if server.get("tag") == "warp-dns")
+        self.assertEqual(warp_dns["detour"], "warp-out")
+        self.assertNotIn("detour", config["dns"]["servers"][0])
+        self.assertIn({"type": "direct", "tag": "direct"}, config["outbounds"])
+        inbound = config["inbounds"][0]
+        self.assertEqual(inbound["type"], "tun")
+        self.assertEqual(inbound["address"],
+                         ["172.19.0.1/30", "fdfe:dcba:9876::1/126"])
+        self.assertNotIn("inet4_address", inbound)
+        self.assertNotIn("inet6_address", inbound)
+        self.assertNotIn("sniff", inbound)
+        self.assertEqual(config["route"]["rules"], [{"action": "sniff"}])
+
+    def test_singbox_normalizes_bare_interface_addresses(self):
+        self.record.profile.address_v4 = "172.16.0.2"
+        self.record.profile.address_v6 = "2606:4700:110::1"
+        config = json.loads(export(self.record, "singbox", ExportOptions()))
+        self.assertEqual(config["endpoints"][0]["address"],
+                         ["172.16.0.2/32", "2606:4700:110::1/128"])
 
     def test_singbox_with_proxy_chain(self):
         text = export(self.record, "singbox",
                       ExportOptions(via_proxy="socks5://10.9.8.7:1080",
                                     exit_country="DE"))
         config = json.loads(text)
-        self.assertEqual(config["outbounds"][0]["detour"], "exit-proxy")
-        socks = config["outbounds"][1]
+        self.assertEqual(config["endpoints"][0]["detour"], "exit-proxy")
+        socks = next(outbound for outbound in config["outbounds"]
+                     if outbound.get("tag") == "exit-proxy")
         self.assertEqual(socks["type"], "socks")
         self.assertEqual(socks["server"], "10.9.8.7")
         self.assertEqual(socks["server_port"], 1080)

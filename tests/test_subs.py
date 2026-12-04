@@ -275,13 +275,13 @@ class TestOutbounds(unittest.TestCase):
 
     def test_singbox_socks(self):
         outbound = singbox_outbound(parse_uri(SOCKS_URI))
-        self.assertEqual(outbound["type"], "socks5")
+        self.assertEqual(outbound["type"], "socks")
         self.assertEqual(outbound["version"], "5")
         self.assertEqual(outbound["username"], "user")
 
     def test_singbox_ss(self):
         outbound = singbox_outbound(parse_uri(SS_URI))
-        self.assertEqual(outbound["type"], "ss")
+        self.assertEqual(outbound["type"], "shadowsocks")
         self.assertEqual(outbound["method"], "aes-256-gcm")
         self.assertEqual(outbound["password"], "mypassword")
 

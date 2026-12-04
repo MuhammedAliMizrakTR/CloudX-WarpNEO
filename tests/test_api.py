@@ -153,6 +153,18 @@ class TestRegister(unittest.TestCase):
         endpoints = client.endpoints("token", "t.abc")
         self.assertEqual(endpoints[0].v4, "162.159.192.7")
 
+    def test_endpoint_port_suffix_is_removed(self):
+        payload = {"success": True, "result": {
+            "peers": [{"public_key": WARP_PEER_PUBLIC_KEY,
+                       "endpoint": {"v4": "162.159.193.5:0:2408",
+                                    "ports": [2408]}}],
+            "interface": {"addresses": {"v4": "172.16.0.9/32"}},
+        }}
+        client = FakeClient([(200, payload)])
+        config = client.client_config("token")
+        self.assertEqual(config.endpoints()[0].primary,
+                         ("162.159.193.5", 2408))
+
     def test_delete_device(self):
         client = FakeClient([(204, "")])
         self.assertTrue(client.delete_device("token", "t.abc"))

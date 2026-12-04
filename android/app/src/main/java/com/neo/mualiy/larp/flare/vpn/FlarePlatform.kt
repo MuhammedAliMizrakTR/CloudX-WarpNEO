@@ -2,7 +2,6 @@ package com.neo.mualiy.larp.flare.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -17,7 +16,6 @@ import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.PlatformInterface
-import io.nekohasekai.libbox.RoutePrefix
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
@@ -30,48 +28,69 @@ import java.net.NetworkInterface
 class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     private val context: Context get() = service
     private val cm get() = context.getSystemService(ConnectivityManager::class.java)
-    private var listener: InterfaceUpdateListener? = null
+    private val currentNetwork: Network?
+        get() = service.currentNetwork
+    @Volatile private var listener: InterfaceUpdateListener? = null
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
-    override fun autoDetectInterfaceControl(fd: Int) { service.protect(fd) }
+    override fun autoDetectInterfaceControl(fd: Int) {
+        if (!service.protect(fd)) {
+            Log.e("FlareVPN", "VPN socket protect failed: fd=$fd")
+            error("VPN socket protect failed: fd=$fd")
+        }
+    }
 
     override fun openTun(options: TunOptions): Int {
+        val vpn = service
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
-        val b = service.Builder().setSession("CloudX Flare").setMtu(options.mtu)
-            .setBlocking(true)
+        // libbox/sing-tun expects a non-blocking TUN descriptor. Android's
+        // default is non-blocking; setBlocking(true) can stall the Go poller.
+        val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
+            .setBlocking(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
-        while (options.inet4Address.hasNext()) {
-            val p = options.inet4Address.next(); b.addAddress(p.address(), p.prefix())
-        }
-        while (options.inet6Address.hasNext()) {
-            val p = options.inet6Address.next(); b.addAddress(p.address(), p.prefix())
-        }
-        if (options.autoRoute) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                while (options.inet4RouteAddress.hasNext())
-                    b.addRoute(options.inet4RouteAddress.next().toIpPrefix())
-                while (options.inet6RouteAddress.hasNext())
-                    b.addRoute(options.inet6RouteAddress.next().toIpPrefix())
-                while (options.inet4RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet4RouteExcludeAddress.next().toIpPrefix())
-                while (options.inet6RouteExcludeAddress.hasNext())
-                    b.excludeRoute(options.inet6RouteExcludeAddress.next().toIpPrefix())
-            } else {
-                while (options.inet4RouteRange.hasNext()) {
-                    val p = options.inet4RouteRange.next()
-                    b.addRoute(p.address(), p.prefix())
-                }
-                while (options.inet6RouteRange.hasNext()) {
-                    val p = options.inet6RouteRange.next()
-                    b.addRoute(p.address(), p.prefix())
-                }
+        currentNetwork?.let { network ->
+            runCatching { b.setUnderlyingNetworks(arrayOf(network)) }.onFailure {
+                Log.w("FlareVPN", "TUN underlying network could not be set", it)
             }
-            while (options.dnsServerAddress.hasNext()) b.addDnsServer(options.dnsServerAddress.next())
         }
+        // Her getter cagrisi yeni bir Go iterator'u donduruyor. Iterator'u
+        // bir kez saklamazsan hasNext() sonsuza kadar true kalir ve Builder
+        // bellek tuketene kadar adres/rota ekler.
+        val inet4Addresses = options.inet4Address
+        val addressCount4 = drainTunItems(TUN_MAX_ADDRESSES, "IPv4 adresleri",
+            inet4Addresses::hasNext, inet4Addresses::next) { p ->
+            b.addAddress(p.address(), p.prefix())
+        }
+        val inet6Addresses = options.inet6Address
+        val addressCount6 = drainTunItems(TUN_MAX_ADDRESSES, "IPv6 adresleri",
+            inet6Addresses::hasNext, inet6Addresses::next) { p ->
+            b.addAddress(p.address(), p.prefix())
+        }
+        // Android 13+ icin routeAddress kullanmak yanlis: libbox otomatik
+        // rotalari routeRange alanina yazar, routeAddress genellikle bostur.
+        // Bos rota listesi TUN kuruldugu halde trafigin disari sizmasina yol
+        // aciyordu. routeRange her API seviyesinde etkin rota listesidir.
+        val inet4Routes = options.inet4RouteRange
+        val routeCount4 = drainTunItems(TUN_MAX_ROUTES, "IPv4 rotalari",
+            inet4Routes::hasNext, inet4Routes::next) { p ->
+            b.addRoute(p.address(), p.prefix())
+        }
+        val inet6Routes = options.inet6RouteRange
+        val routeCount6 = drainTunItems(TUN_MAX_ROUTES, "IPv6 rotalari",
+            inet6Routes::hasNext, inet6Routes::next) { p ->
+            b.addRoute(p.address(), p.prefix())
+        }
+        val dnsServers = options.dnsServerAddress
+        val dnsCount = drainTunItems(TUN_MAX_DNS_SERVERS, "DNS sunuculari",
+            dnsServers::hasNext, dnsServers::next) { b.addDnsServer(it) }
+        Log.i("FlareVPN", "TUN routes: v4=$routeCount4 v6=$routeCount6 " +
+            "addresses: v4=$addressCount4 v6=$addressCount6 dns=$dnsCount " +
+            "mtu=${options.mtu} autoRoute=${options.autoRoute} " +
+            "underlying=${currentNetwork?.networkHandle ?: -1}")
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)
         val pfd = b.establish() ?: error("TUN açılamadı")
-        service.tunDescriptor = pfd
+        vpn.tunDescriptor = pfd
         return pfd.fd
     }
 
@@ -106,14 +125,27 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     override fun getInterfaces(): NetworkInterfaceIterator {
         val result = mutableListOf<io.nekohasekai.libbox.NetworkInterface>()
         val networks = cm.allNetworks
-        val byName = NetworkInterface.getNetworkInterfaces().toList().associateBy { it.name }
+        val byName = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList().associateBy { it.name }
+        }.getOrDefault(emptyMap())
         for (network in networks) {
             val lp = cm.getLinkProperties(network) ?: continue
             val nc = cm.getNetworkCapabilities(network) ?: continue
+            // Kendi VPN ağımız fiziksel uplink değildir. Onu listeye eklemek
+            // sing-box'un çıkış arayüzü seçimini bozabilir.
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             val ni = byName[lp.interfaceName] ?: continue
+            val hasInternet = nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val loopback = ni.isLoopback
+            val pointToPoint = ni.isPointToPoint
+            val multicast = runCatching { ni.supportsMulticast() }.getOrDefault(false)
+            val linkFlags = networkInterfaceFlags(hasInternet, loopback, pointToPoint, multicast)
+            Log.d("FlareVPN", "network interface: name=${lp.interfaceName} " +
+                "index=${ni.index} flags=$linkFlags internet=$hasInternet")
             result += io.nekohasekai.libbox.NetworkInterface().apply {
                 name = lp.interfaceName; index = ni.index
                 mtu = ni.mtu; metered = !nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                this.flags = linkFlags
                 type = when {
                     nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
                     nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
@@ -167,12 +199,14 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
 
     private fun pushNetwork() {
         val l = listener ?: return
-        val n = service.currentNetwork
+        val n = currentNetwork
         val lp = n?.let { cm.getLinkProperties(it) }
         val name = lp?.interfaceName ?: ""
         val index = name.takeIf { it.isNotBlank() }?.let {
             runCatching { NetworkInterface.getByName(it).index }.getOrDefault(-1)
         } ?: -1
+        Log.d("FlareVPN", "default interface: name=$name index=$index " +
+            "network=${n?.networkHandle ?: -1}")
         l.updateDefaultInterface(name, index, false, false)
     }
 
@@ -184,5 +218,24 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     }
 }
 
-private fun RoutePrefix.toIpPrefix(): IpPrefix =
-    IpPrefix(InetAddress.getByName(address()), prefix())
+/**
+ * libbox NetworkManager yalnızca net.FlagUp ayarlı arayüzleri kullanılabilir
+ * sayar. Android tarafında bu bayrakları doldurmazsak fiziksel ağ liste boş
+ * kalır ve WARP UDP çıkışı arayüz seçemez.
+ */
+internal fun networkInterfaceFlags(
+    hasInternet: Boolean,
+    isLoopback: Boolean,
+    isPointToPoint: Boolean,
+    supportsMulticast: Boolean,
+): Int {
+    // Linux/Android IFF_* değerleri kararlı ABI'dır. Sayısal kullanmak bu
+    // saf fonksiyonun JVM birim testlerinde de gerçek bayrakları doğrulamasını
+    // sağlar (mockable android.jar bazı OsConstants alanlarını sıfırlar).
+    var flags = 0
+    if (hasInternet) flags = flags or 0x1 or 0x40 // IFF_UP | IFF_RUNNING
+    if (isLoopback) flags = flags or 0x8 // IFF_LOOPBACK
+    if (isPointToPoint) flags = flags or 0x10 // IFF_POINTOPOINT
+    if (supportsMulticast) flags = flags or 0x20 // IFF_MULTICAST
+    return flags
+}
