@@ -48,7 +48,9 @@ object SingBoxConfig {
                     .put("fdfe:dcba:9876::1/126"))
                 put("mtu", TUN_MTU); put("auto_route", true); put("strict_route", false)
                 // sniff artık route rule action'ı; inbound alanı sing-box 1.13'te kaldırıldı.
-                put("stack", "mixed")
+                // Android'de mixed stack TCP NAT'ı yerel listener'a geri yazımı
+                // bazı cihazlarda takıldığı için TCP ve UDP'yi gVisor yönetir.
+                put("stack", "gvisor")
             })
             // Uygulama kendi TUN politikasından muaf. Bağlantı testini bu
             // yalnızca localhost dinleyen girişten geçirerek aynı WARP/proxy

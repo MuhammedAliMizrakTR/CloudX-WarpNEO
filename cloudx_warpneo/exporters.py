@@ -158,7 +158,9 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "mtu": int(profile.mtu),
             "auto_route": True,
             "strict_route": False,
-            "stack": "mixed",
+            # Android'de mixed stack TCP NAT'ı yerel listener'a geri yazımı
+            # bazı cihazlarda takılabilir; TCP ve UDP'yi gVisor yönetir.
+            "stack": "gvisor",
         }],
         "endpoints": [warp_endpoint],
         "outbounds": outbounds,
