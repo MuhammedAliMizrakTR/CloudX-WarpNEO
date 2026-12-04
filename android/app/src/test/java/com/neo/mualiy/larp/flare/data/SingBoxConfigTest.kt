@@ -31,6 +31,9 @@ class SingBoxConfigTest {
             .getJSONObject(0).getString("action"))
         assertEquals("172.19.0.1/30", inbound.getJSONArray("address").getString(0))
         assertEquals("fdfe:dcba:9876::1/126", inbound.getJSONArray("address").getString(1))
+        assertEquals("TUN MTU must not exceed the WARP inner MTU",
+            endpoint.getInt("mtu"), inbound.getInt("mtu"))
+        assertEquals(1280, inbound.getInt("mtu"))
         val peer = endpoint.getJSONArray("peers").getJSONObject(0)
         assertEquals("162.159.192.2", peer.getString("address"))
         assertEquals(2408, peer.getInt("port"))

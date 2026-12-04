@@ -39,6 +39,13 @@ uygulama paketleri
 
 WARP çıkış socket'leri `VpnService.protect(fd)` ile fiziksel ağa yönlendirilir. Proxy sunucusu ve WARP uç noktası alan adları için ayrı `bootstrap` DNS kullanılır; kullanıcı DNS trafiği WARP üzerinden gider. Böylece `proxy → DNS → WARP → proxy` döngüsü kurulmaz.
 
+TUN MTU'su WARP iç MTU'suyla aynı **1280** bayttır. 1500 bırakıldığında küçük IP/HTTPS/STUN doğrulamaları geçebilirken büyük TCP/UDP aktarımları WireGuard kapsülünde takılabilir. Android 13+ rotaları `routeAddress` + `excludeRoute`, eski sürümler `routeRange` ile kurulur; TUN descriptor'ı blocking moda zorlanmaz.
+
+## Sorun giderme
+
+- `EXIT_PROXY_HTTP_530`: Seçilen çıkış proxy'si HTTP 530 yanıtı verdi. Bu genellikle proxy sunucusunun veya Cloudflare origin'ının yanıt vermediği anlamına gelir; başka bir UDP-capable proxy seçin.
+- IP/HTTPS/STUN doğrulandı ama hız testi bulunamıyor/yavaşsa: Önce doğrudan WARP ile deneyin, ardından farklı bir proxy seçin. Tanılama kaydındaki `tun-opened` satırı MTU ve rota sayılarını gösterir.
+
 ## Kaynaktan derleme
 
 Gereksinimler: JDK 17, Go 1.26+, Android SDK 37.1 (`platforms;android-37.1`), Build Tools 37.0.0, NDK 28.0.13004108. `targetSdk` 37 olarak kalır; 37.1 yalnızca derleme API'sidir.

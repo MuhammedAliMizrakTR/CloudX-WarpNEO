@@ -78,6 +78,8 @@ class ExportTestCase(unittest.TestCase):
         self.assertEqual(inbound["type"], "tun")
         self.assertEqual(inbound["address"],
                          ["172.19.0.1/30", "fdfe:dcba:9876::1/126"])
+        self.assertEqual(inbound["mtu"], warp["mtu"])
+        self.assertLessEqual(inbound["mtu"], 1280)
         self.assertNotIn("inet4_address", inbound)
         self.assertNotIn("inet6_address", inbound)
         self.assertNotIn("sniff", inbound)

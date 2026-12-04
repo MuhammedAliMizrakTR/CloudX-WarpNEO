@@ -27,3 +27,12 @@ internal fun <T> drainTunItems(
     }
     return count
 }
+
+internal fun <T> collectTunItems(
+    maxItems: Int,
+    label: String,
+    hasNext: () -> Boolean,
+    next: () -> T,
+): List<T> = mutableListOf<T>().also { values ->
+    drainTunItems(maxItems, label, hasNext, next) { values += it }
+}

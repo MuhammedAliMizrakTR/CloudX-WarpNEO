@@ -6,6 +6,11 @@ import org.json.JSONObject
 /** Python `exporters.py::export_singbox` çıktısının Android karşılığı. */
 object SingBoxConfig {
     const val DEFAULT_PROBE_PORT = 18080
+    // WARP'in iç IP paketleri 1280 bayttır. Android TUN da aynı MTU'yu
+    // kullanmalı; aksi halde küçük IP/HTTPS/STUN testleri geçerken büyük TCP/UDP
+    // aktarımları WireGuard kapsüllemesinde parçalanıp yarım kalır.
+    const val WARP_MTU = 1280
+    const val TUN_MTU = WARP_MTU
 
     fun build(
         profile: WarpProfile,
@@ -41,7 +46,7 @@ object SingBoxConfig {
                 // sing-box 1.12+ eski inet4_address/inet6_address alanlarını reddeder.
                 put("address", JSONArray().put("172.19.0.1/30")
                     .put("fdfe:dcba:9876::1/126"))
-                put("mtu", 1500); put("auto_route", true); put("strict_route", false)
+                put("mtu", TUN_MTU); put("auto_route", true); put("strict_route", false)
                 // sniff artık route rule action'ı; inbound alanı sing-box 1.13'te kaldırıldı.
                 put("stack", "mixed")
             })
@@ -61,7 +66,7 @@ object SingBoxConfig {
             put("address", JSONArray().apply {
                 profile.wireGuardAddresses().forEach { put(it) }
             })
-            put("private_key", profile.privateKey); put("mtu", 1280)
+            put("private_key", profile.privateKey); put("mtu", WARP_MTU)
             // Uç nokta alan adıysa WARP DNS'ine geri düşmeden fiziksel
             // ağdaki bootstrap DNS ile çözümlenir.
             put("domain_resolver", "bootstrap")

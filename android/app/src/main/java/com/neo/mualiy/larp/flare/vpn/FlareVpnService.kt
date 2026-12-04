@@ -67,6 +67,7 @@ class FlareVpnService : VpnService(), CommandServerHandler {
     private var usingUot = false
     private var previousUdpFailure = ""
     private var lastDiagnostics = VpnDiagnostics()
+    @Volatile private var nativeFailureCode: String? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -165,6 +166,7 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         uotConfigPath = intent.getStringExtra(EXTRA_UOT_CONFIG).orEmpty()
         usingUot = false
         previousUdpFailure = ""
+        nativeFailureCode = null
         lastDiagnostics = VpnDiagnostics()
         val startEpoch = nextEpoch()
         worker.execute { startLibbox(startEpoch, path) }
@@ -258,6 +260,14 @@ class FlareVpnService : VpnService(), CommandServerHandler {
 
         val diagnostics = outcome.diagnostics
         lastDiagnostics = diagnostics
+        if (nativeFailureCode == "EXIT_PROXY_HTTP_530" &&
+            ProfileLabel.currentProxyLabel().isNotBlank()) {
+            val detail = "Çıkış proxy'si HTTP 530 döndürdü. Proxy sunucusu veya " +
+                "Cloudflare origin'ı yanıt vermiyor; lütfen başka bir çıkış proxy'si seç."
+            failConnection(verificationEpoch, "EXIT_PROXY_HTTP_530", detail,
+                diagnostics.copy(failureDetail = detail))
+            return
+        }
         if (!usingUot && diagnostics.failureCode == "UDP_PROBE_FAILED" &&
             uotConfigPath.isNotBlank() && File(uotConfigPath).isFile) {
             retryWithUdpOverTcp(verificationEpoch, diagnostics)
@@ -380,6 +390,10 @@ class FlareVpnService : VpnService(), CommandServerHandler {
     override fun triggerNativeCrash() {}
     override fun writeDebugMessage(message: String?) {
         DiagnosticLog.native(message)
+        NativeErrorClassifier.classify(message)?.let {
+            nativeFailureCode = it
+            DiagnosticLog.log("native-failure", it)
+        }
         Log.d("FlareVPN", message ?: "")
     }
     override fun connectSSHAgent(): Int = -1
