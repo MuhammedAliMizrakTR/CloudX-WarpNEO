@@ -105,7 +105,13 @@ jobs:
           verify_status=$?
           cat signature-verification.txt
           if [ "$verify_status" -ne 0 ]; then
-            echo "::error::apksigner verification failed with exit code $verify_status"
+            python3 - <<'PY'
+          from pathlib import Path
+          message = Path('signature-verification.txt').read_text(errors='replace')
+          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          message = message.replace(':', '%3A').replace(',', '%2C')[:3500]
+          print(f'::error::apksigner verification failed: {message}')
+          PY
             exit "$verify_status"
           fi
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt || { echo "::error::v2 signature was not verified"; exit 1; }
