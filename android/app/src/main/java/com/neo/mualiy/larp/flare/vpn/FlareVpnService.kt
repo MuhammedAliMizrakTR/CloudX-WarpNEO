@@ -272,15 +272,26 @@ class FlareVpnService : VpnService(), CommandServerHandler {
 
         val diagnostics = outcome.diagnostics
         lastDiagnostics = diagnostics
-        if (nativeFailureCode in setOf("EXIT_PROXY_HTTP_530", "EXIT_PROXY_AUTH_FAILED") &&
-            ProfileLabel.currentProxyLabel().isNotBlank()) {
+        if (nativeFailureCode in setOf(
+                "EXIT_PROXY_HTTP_530", "EXIT_PROXY_AUTH_FAILED",
+                "EXIT_PROXY_UDP_REJECTED", "EXIT_PROXY_TLS_NAME_MISMATCH",
+            ) && ProfileLabel.currentProxyLabel().isNotBlank()) {
             val code = nativeFailureCode!!
-            val detail = if (code == "EXIT_PROXY_AUTH_FAILED") {
-                "Çıkış proxy'si kimlik doğrulamasını reddetti (HTTP 404). Sunucu adresi, " +
-                    "parola/UUID ve abonelik güncelliğini kontrol et veya başka bir proxy seç."
-            } else {
-                "Çıkış proxy'si HTTP 530 döndürdü. Proxy sunucusu veya " +
-                    "Cloudflare origin'ı yanıt vermiyor; lütfen başka bir çıkış proxy'si seç."
+            val detail = when (code) {
+                "EXIT_PROXY_AUTH_FAILED" ->
+                    "Çıkış proxy'si kimlik doğrulamasını reddetti (HTTP 404). Sunucu adresi, " +
+                        "parola/UUID ve abonelik güncelliğini kontrol et veya başka bir proxy seç."
+                "EXIT_PROXY_HTTP_530" ->
+                    "Çıkış proxy'si HTTP 530 döndürdü. Proxy sunucusu veya " +
+                        "Cloudflare origin'ı yanıt vermiyor; lütfen başka bir çıkış proxy'si seç."
+                "EXIT_PROXY_UDP_REJECTED" ->
+                    "Çıkış proxy'si WARP WireGuard taşımasına HTTP 403 ile izin vermedi. " +
+                        "Bu proxy UDP/2408 trafiğini engelliyor veya röleyi reddediyor; " +
+                        "farklı bir çıkış proxy'si seç. TCP testi tek başına WARP uyumluluğunu doğrulamaz."
+                else ->
+                    "Çıkış proxy'sinin TLS sertifikası, proxy bağlantısında kullanılan sunucu adıyla " +
+                        "eşleşmiyor. Bu VLESS/Trojan düğümü yanlış SNI'lı veya bozuk; başka düğüm seç. " +
+                        "Sertifika doğrulamasını kapatma."
             }
             failConnection(verificationEpoch, code, detail,
                 diagnostics.copy(failureDetail = detail))

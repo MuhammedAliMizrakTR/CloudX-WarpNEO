@@ -76,7 +76,7 @@ jobs:
           manifest = json.loads(get_blob(manifest_sha))
           if manifest.get("sha256") != expected:
               raise SystemExit("manifest SHA-256 does not match requested release digest")
-          output = Path("CloudX-Flare-v0.1.16.apk")
+          output = Path("CloudX-Flare-v0.1.17.apk")
           digest = hashlib.sha256()
           total = 0
           with output.open("wb") as apk:
@@ -91,7 +91,7 @@ jobs:
           if total != manifest["size"] or digest.hexdigest() != expected:
               output.unlink(missing_ok=True)
               raise SystemExit("reconstructed APK size or SHA-256 mismatch")
-          Path("SHA256SUMS-v0.1.16").write_text(
+          Path("SHA256SUMS-v0.1.17").write_text(
               f"{expected}  {output.name}\n", encoding="ascii"
           )
           print(f"verified {total} bytes; SHA-256 {expected}")
@@ -101,7 +101,7 @@ jobs:
         env:
           EXPECTED_CERT_SHA256: 302fde8abdeada5cc544ea6f6d05a6c8d3069fc927d5d7142c06572c9289a988
         run: |
-          APK=CloudX-Flare-v0.1.16.apk
+          APK=CloudX-Flare-v0.1.17.apk
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
           set +e
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > signature-verification.txt 2>&1
@@ -142,7 +142,7 @@ jobs:
           fi
           python3 - <<'PY'
           import zipfile
-          with zipfile.ZipFile('CloudX-Flare-v0.1.16.apk') as apk:
+          with zipfile.ZipFile('CloudX-Flare-v0.1.17.apk') as apk:
               assert apk.testzip() is None
               print(f'ZIP CRC validation passed ({len(apk.infolist())} entries)')
           PY
@@ -154,7 +154,7 @@ jobs:
         run: |
           set +e
           gh release upload "$RELEASE_TAG" \
-            CloudX-Flare-v0.1.16.apk SHA256SUMS-v0.1.16 --clobber \
+            CloudX-Flare-v0.1.17.apk SHA256SUMS-v0.1.17 --clobber \
             > release-upload.txt 2>&1
           upload_status=$?
           cat release-upload.txt

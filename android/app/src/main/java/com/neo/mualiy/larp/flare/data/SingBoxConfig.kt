@@ -197,7 +197,9 @@ object SingBoxConfig {
                     val publicKey = e.params["pbk"] ?: e.params["publicKey"]
                     if (!publicKey.isNullOrBlank()) put("reality", JSONObject().apply {
                         put("enabled", true); put("public_key", publicKey)
-                        e.params["sid"] ?: e.params["shortId"]?.let { put("short_id", it) }
+                        val shortId = e.params["sid"]?.takeIf { it.isNotBlank() }
+                            ?: e.params["shortId"]?.takeIf { it.isNotBlank() }
+                        shortId?.let { put("short_id", it) }
                     })
                 }
             })
