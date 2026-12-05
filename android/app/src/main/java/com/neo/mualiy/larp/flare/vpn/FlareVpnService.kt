@@ -300,6 +300,17 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         if (!usingUot && UdpOverTcpRetryPolicy.shouldRetry(diagnostics.failureCode) &&
             uotConfigPath.isNotBlank() && File(uotConfigPath).isFile) {
             retryWithUdpOverTcp(verificationEpoch, diagnostics)
+        } else if (nativeFailureCode == "EXIT_PROXY_UDP_TIMEOUT" &&
+            ProfileLabel.currentProxyLabel().isNotBlank()) {
+            val attempts = if (usingUot && previousUdpFailure.isNotBlank()) {
+                "Native UDP ve UDP-over-TCP denemeleri başarısız. " +
+                    "${previousUdpFailure} | ${diagnostics.failureDetail}"
+            } else diagnostics.failureDetail
+            val detail = "WARP WireGuard yanıtı bu çıkış proxy'sinden gelmedi; proxy UDP/2408 " +
+                "taşımıyor olabilir veya uzak WARP bağlantısı engelleniyor. UDP rölesi destekleyen " +
+                "başka bir proxy seç. TCP port testi bu durumu doğrulamaz. $attempts"
+            failConnection(verificationEpoch, "EXIT_PROXY_UDP_TIMEOUT", detail,
+                diagnostics.copy(failureCode = "EXIT_PROXY_UDP_TIMEOUT", failureDetail = detail))
         } else {
             val detail = if (usingUot && previousUdpFailure.isNotBlank()) {
                 "Native UDP: $previousUdpFailure | UDP-over-TCP: ${diagnostics.failureDetail}"
