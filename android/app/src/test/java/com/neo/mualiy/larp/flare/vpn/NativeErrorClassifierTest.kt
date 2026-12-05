@@ -18,8 +18,18 @@ class NativeErrorClassifierTest {
     }
 
     @Test
+    fun classifiesProxyUdpRejectionAndTlsServerNameMismatch() {
+        assertEquals("EXIT_PROXY_UDP_REJECTED", NativeErrorClassifier.classify(
+            "endpoint/wireguard[warp-out]: connect to server: unexpected HTTP response status: 403"))
+        assertEquals("EXIT_PROXY_TLS_NAME_MISMATCH", NativeErrorClassifier.classify(
+            "endpoint/wireguard[warp-out]: connect to server: x509: certificate is valid for *.node.example, not wrong.example"))
+        assertEquals("EXIT_PROXY_UDP_TIMEOUT", NativeErrorClassifier.classify(
+            "peer: handshake did not complete after 5 seconds, retrying (try 2)"))
+    }
+
+    @Test
     fun ignoresOtherNativeMessages() {
-        assertNull(NativeErrorClassifier.classify("peer: handshake did not complete after 5 seconds"))
+        assertNull(NativeErrorClassifier.classify("peer: keepalive packet was lost"))
         assertNull(NativeErrorClassifier.classify(null))
     }
 }

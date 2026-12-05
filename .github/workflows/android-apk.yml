@@ -144,7 +144,7 @@ jobs:
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
           UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED="$RUNNER_TEMP/app-release-aligned.apk"
-          SIGNED="android/dist/CloudX-Flare-v0.1.16.apk"
+          SIGNED="android/dist/CloudX-Flare-v0.1.17.apk"
           mkdir -p android/dist
           "$TOOLS/zipalign" -f -v 4 "$UNSIGNED" "$ALIGNED"
           "$TOOLS/apksigner" sign --ks-type PKCS12 --ks "$KEYSTORE" \
@@ -155,14 +155,14 @@ jobs:
             --out "$SIGNED" "$ALIGNED"
           "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
           "$TOOLS/zipalign" -c -v 4 "$SIGNED"
-          (cd android/dist && sha256sum CloudX-Flare-v0.1.16.apk > SHA256SUMS)
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.17.apk > SHA256SUMS)
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: |
-            android/dist/CloudX-Flare-v0.1.16.apk
+            android/dist/CloudX-Flare-v0.1.17.apk
             android/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

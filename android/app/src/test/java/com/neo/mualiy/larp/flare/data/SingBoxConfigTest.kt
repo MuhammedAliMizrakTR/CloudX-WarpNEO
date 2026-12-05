@@ -151,6 +151,7 @@ class SingBoxConfigTest {
         assertTrue(tls.getJSONObject("utls").getBoolean("enabled"))
         assertEquals("chrome", tls.getJSONObject("utls").getString("fingerprint"))
         assertTrue(tls.getJSONObject("reality").getBoolean("enabled"))
+        assertEquals("abcd", tls.getJSONObject("reality").getString("short_id"))
     }
 
     @Test
