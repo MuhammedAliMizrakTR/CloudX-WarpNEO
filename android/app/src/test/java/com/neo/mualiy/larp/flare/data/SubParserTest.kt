@@ -105,7 +105,7 @@ class SubParserTest {
                 "?Security=Reality&PBK=bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=" +
                 "&SID=ab12&FP=chrome&Flow=xtls-rprx-vision&Type=tcp&SNI=www.example.com"
         )!!
-        assertEquals("reality", entry.params["security"])
+        assertEquals("Reality", entry.params["security"]) // degerin harf durumu korunur
         assertEquals("bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=", entry.params["pbk"])
         val tls = SingBoxConfig.proxyOutbound(entry).getJSONObject("tls")
         assertEquals("bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=",
