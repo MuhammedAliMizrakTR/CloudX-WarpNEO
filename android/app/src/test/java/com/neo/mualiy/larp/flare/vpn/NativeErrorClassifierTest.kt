@@ -29,7 +29,7 @@ class NativeErrorClassifierTest {
 
     @Test
     fun ignoresOtherNativeMessages() {
-        assertNull(NativeErrorClassifier.classify("peer: handshake did not complete after 5 seconds"))
+        assertNull(NativeErrorClassifier.classify("peer: keepalive packet was lost"))
         assertNull(NativeErrorClassifier.classify(null))
     }
 }
