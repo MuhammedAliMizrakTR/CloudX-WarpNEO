@@ -120,7 +120,7 @@ jobs:
           import os, re
           from pathlib import Path
           output = Path('signature-verification.txt').read_text(errors='replace')
-          match = re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F: ]+)', output, re.I)
+          match = re.search(r'(?:V3(?:\.\d+)? Signer|Signer #1): certificate SHA-256 digest:\s*([0-9a-fA-F: ]+)', output, re.I)
           actual = re.sub(r'[^0-9a-f]', '', match.group(1).lower()) if match else ''
           expected = os.environ['EXPECTED_CERT_SHA256'].lower()
           if actual != expected:
