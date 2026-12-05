@@ -100,11 +100,24 @@ jobs:
         run: |
           APK=CloudX-Flare-v0.1.13.apk
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
-          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee signature-verification.txt
-          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt
-          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt
-          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature-verification.txt
-          "$TOOLS/zipalign" -c -v 4 "$APK"
+          set +e
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > signature-verification.txt 2>&1
+          verify_status=$?
+          cat signature-verification.txt
+          if [ "$verify_status" -ne 0 ]; then
+            echo "::error::apksigner verification failed with exit code $verify_status"
+            exit "$verify_status"
+          fi
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt || { echo "::error::v2 signature was not verified"; exit 1; }
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt || { echo "::error::v3 signature was not verified"; exit 1; }
+          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature-verification.txt || { echo "::error::release certificate fingerprint mismatch"; exit 1; }
+          "$TOOLS/zipalign" -c -v 4 "$APK" > zipalign-verification.txt 2>&1
+          align_status=$?
+          cat zipalign-verification.txt
+          if [ "$align_status" -ne 0 ]; then
+            echo "::error::zipalign verification failed with exit code $align_status"
+            exit "$align_status"
+          fi
           python3 - <<'PY'
           import zipfile
           with zipfile.ZipFile('CloudX-Flare-v0.1.13.apk') as apk:
