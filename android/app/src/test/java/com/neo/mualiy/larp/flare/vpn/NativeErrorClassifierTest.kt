@@ -12,6 +12,12 @@ class NativeErrorClassifierTest {
     }
 
     @Test
+    fun detectsHysteriaAuthentication404FromNativeTransportLog() {
+        assertEquals("EXIT_PROXY_AUTH_FAILED", NativeErrorClassifier.classify(
+            "endpoint/wireguard[warp-out]: connect to server: authentication failed, status code: 404"))
+    }
+
+    @Test
     fun ignoresOtherNativeMessages() {
         assertNull(NativeErrorClassifier.classify("peer: handshake did not complete after 5 seconds"))
         assertNull(NativeErrorClassifier.classify(null))

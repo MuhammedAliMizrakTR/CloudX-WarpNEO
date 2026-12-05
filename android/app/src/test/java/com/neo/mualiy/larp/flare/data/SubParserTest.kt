@@ -49,12 +49,16 @@ class SubParserTest {
     }
 
     @Test
-    fun hysteria2UserInfoPreservesLiteralAndPercentEncodedPlusSigns() {
+    fun proxyUriCredentialsPreserveLiteralAndPercentEncodedPlusSigns() {
         val literal = SubParser.parseUri("hysteria2://ab+c%2Bdef@proxy.example:443?sni=proxy.example")
         val encoded = SubParser.parseUri("hysteria2://ab%2Bc%2Bdef@proxy.example:443?sni=proxy.example")
+        val trojan = SubParser.parseUri("trojan://ab+c%2Bdef@proxy.example:443")
+        val shadowsocks = SubParser.parseUri("ss://aes-128-gcm:ab+c%2Bdef@proxy.example:8388")
 
         assertEquals("ab+c+def", literal?.password)
         assertEquals("ab+c+def", encoded?.password)
+        assertEquals("ab+c+def", trojan?.password)
+        assertEquals("ab+c+def", shadowsocks?.password)
     }
 
     @Test

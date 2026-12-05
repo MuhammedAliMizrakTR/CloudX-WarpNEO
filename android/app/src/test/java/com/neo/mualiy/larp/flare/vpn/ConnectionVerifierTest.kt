@@ -154,9 +154,16 @@ class ConnectionVerifierTest {
     }
 
     @Test
-    fun parsesIpifyAndCloudflareTraceFormats() {
+    fun parsesJsonCloudflareAndPlainTextIpResponses() {
         assertEquals("203.0.113.7", ConnectionVerifier.parseIp("{\"ip\":\"203.0.113.7\"}"))
         assertEquals("2001:db8::7", ConnectionVerifier.parseIp("fl=abc\nip=2001:db8::7\nwarp=on\n"))
+        assertEquals("198.51.100.8", ConnectionVerifier.parseIp("198.51.100.8\n"))
+    }
+
+    @Test
+    fun defaultIpChecksAvoidIpifyAndHaveIndependentFallbacks() {
+        assertFalse(ConnectionVerifier.DEFAULT_IP_ENDPOINTS.any { it.contains("ipify.org") })
+        assertTrue(ConnectionVerifier.DEFAULT_IP_ENDPOINTS.size >= 3)
     }
 
     @Test
