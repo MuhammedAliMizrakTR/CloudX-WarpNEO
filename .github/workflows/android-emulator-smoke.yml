@@ -7,6 +7,9 @@ on:
       - ".github/workflows/android-emulator-smoke.yml"
       - ".github/scripts/android-emulator-smoke.sh"
       - ".github/scripts/android-emulator-ui.py"
+      - ".github/scripts/CloudXTunProbe.java"
+      - "android/**"
+      - "tests/fixtures/singbox-endpoint.json"
   workflow_dispatch:
     inputs:
       run_id:
@@ -108,7 +111,12 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
           cd "$GITHUB_WORKSPACE/android"
-          ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          if ! ./gradlew --no-daemon assembleDebug testDebugUnitTest; then
+            echo "::error title=unit-test-failures::Gradle tests failed"
+            find app/build/test-results -name '*.xml' -type f -print 2>/dev/null || true
+            python3 -c "import glob, xml.etree.ElementTree as ET; cases = [(path, case) for path in glob.glob('app/build/test-results/**/*.xml', recursive=True) for case in ET.parse(path).getroot().iter('testcase')]; [print(case.attrib, failure.attrib, failure.text or '') for path, case in cases for failure in list(case.findall('failure')) + list(case.findall('error'))]"
+            exit 1
+          fi
 
       - name: Upload emulator debug APK
         if: ${{ inputs.run_id == '' }}
@@ -140,6 +148,8 @@ jobs:
                   "--input", request, "--jq", ".sha",
               ], text=True).strip()
               print(f"::error title=smoke-build-log::blob={sha}")
+              print(f"::error title=smoke-build-log-tail::")
+              print("\n".join(data.decode("utf-8", "replace").splitlines()[-120:]))
           finally:
               os.unlink(request)
           PY
@@ -206,7 +216,7 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, subprocess, tempfile
           parts = []
-          for path in ("emulator-install.log", "emulator-logcat.txt"):
+          for path in ("emulator-install.log", "emulator-logcat.txt", "emulator-flare-diagnostics.txt"):
               if os.path.exists(path):
                   parts.append(f"===== {path} =====\n".encode() + open(path, "rb").read())
           if not parts:
@@ -236,7 +246,10 @@ jobs:
             emulator-ui.xml
             emulator-warp-ui.xml
             emulator-warp.txt
+            emulator-tun-probe-build.log
+            emulator-tun-http.txt
             emulator-logcat.txt
+            emulator-flare-diagnostics.txt
             emulator-smoke.png
           if-no-files-found: ignore
           retention-days: 7
@@ -253,6 +266,9 @@ jobs:
               ("emulator-ui.xml", "emulator-ui-xml"),
               ("emulator-warp-ui.xml", "emulator-warp-ui-xml"),
               ("emulator-warp.txt", "emulator-warp-evidence"),
+              ("emulator-tun-probe-build.log", "emulator-tun-probe-build"),
+              ("emulator-tun-http.txt", "emulator-tun-http"),
+              ("emulator-flare-diagnostics.txt", "emulator-flare-diagnostics"),
               ("emulator-smoke.png", "emulator-screenshot"),
               ("emulator-logcat.txt", "emulator-logcat"),
           ]

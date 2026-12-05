@@ -1,0 +1,122 @@
+name: Publish signed Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to update
+        required: true
+        type: string
+      manifest_sha:
+        description: Git blob SHA of the signed APK chunk manifest
+        required: true
+        type: string
+      expected_sha256:
+        description: Expected SHA-256 of the reconstructed APK
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: "platform-tools"
+
+      - name: Install Android SDK build tools
+        run: sdkmanager "build-tools;37.0.0"
+
+      - name: Reconstruct and verify signed APK from Git blobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_SHA: ${{ inputs.manifest_sha }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          manifest_sha = os.environ["MANIFEST_SHA"]
+          expected = os.environ["EXPECTED_SHA256"].lower()
+          if not re.fullmatch(r"[0-9a-f]{40}", manifest_sha):
+              raise SystemExit("invalid manifest Git blob SHA")
+          if not re.fullmatch(r"[0-9a-f]{64}", expected):
+              raise SystemExit("invalid expected SHA-256")
+
+          def get_blob(sha):
+              result = subprocess.run(
+                  ["gh", "api", f"repos/{repo}/git/blobs/{sha}", "--jq", ".content"],
+                  check=True, capture_output=True, text=True,
+              )
+              return base64.b64decode("".join(result.stdout.split()), validate=True)
+
+          manifest = json.loads(get_blob(manifest_sha))
+          if manifest.get("sha256") != expected:
+              raise SystemExit("manifest SHA-256 does not match requested release digest")
+          output = Path("CloudX-Flare-v0.1.13.apk")
+          digest = hashlib.sha256()
+          total = 0
+          with output.open("wb") as apk:
+              for index, chunk in enumerate(manifest["chunks"], start=1):
+                  content = get_blob(chunk["sha"])
+                  if len(content) != chunk["size"]:
+                      raise SystemExit(f"chunk {index} size mismatch")
+                  apk.write(content)
+                  digest.update(content)
+                  total += len(content)
+                  print(f"verified chunk {index}: {len(content)} bytes")
+          if total != manifest["size"] or digest.hexdigest() != expected:
+              output.unlink(missing_ok=True)
+              raise SystemExit("reconstructed APK size or SHA-256 mismatch")
+          Path("SHA256SUMS-v0.1.13").write_text(
+              f"{expected}  {output.name}\n", encoding="ascii"
+          )
+          print(f"verified {total} bytes; SHA-256 {expected}")
+          PY
+
+      - name: Verify APK v2/v3 signatures, certificate, and alignment
+        env:
+          EXPECTED_CERT_SHA256: 1d1812e72f6376a167e3d7541123ad3f74e57f6e29772e490059826260d936c5
+        run: |
+          APK=CloudX-Flare-v0.1.13.apk
+          TOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee signature-verification.txt
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt
+          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature-verification.txt
+          "$TOOLS/zipalign" -c -v 4 "$APK"
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('CloudX-Flare-v0.1.13.apk') as apk:
+              assert apk.testzip() is None
+              print(f'ZIP CRC validation passed ({len(apk.infolist())} entries)')
+          PY
+
+      - name: Replace release APK and checksum assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null
+          gh release upload "$RELEASE_TAG" \
+            CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber

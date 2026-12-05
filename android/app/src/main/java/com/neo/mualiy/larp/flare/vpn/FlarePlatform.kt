@@ -2,6 +2,7 @@ package com.neo.mualiy.larp.flare.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -16,6 +17,7 @@ import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.RoutePrefix
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
 import io.nekohasekai.libbox.TunOptions
@@ -43,10 +45,9 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
     override fun openTun(options: TunOptions): Int {
         val vpn = service
         if (VpnService.prepare(context) != null) error("VPN izni verilmedi")
-        // libbox/sing-tun expects a non-blocking TUN descriptor. Android's
-        // default is non-blocking; setBlocking(true) can stall the Go poller.
+        // Go'nun TUN okuması non-blocking fd ile yapılmalı. setBlocking(true)
+        // bazı Android cihazlarında TUN paketlerinin takılmasına yol açtı.
         val b = vpn.Builder().setSession("CloudX Flare").setMtu(options.mtu)
-            .setBlocking(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
         currentNetwork?.let { network ->
             runCatching { b.setUnderlyingNetworks(arrayOf(network)) }.onFailure {
@@ -66,31 +67,88 @@ class FlarePlatform(private val service: FlareVpnService) : PlatformInterface {
             inet6Addresses::hasNext, inet6Addresses::next) { p ->
             b.addAddress(p.address(), p.prefix())
         }
-        // Android 13+ icin routeAddress kullanmak yanlis: libbox otomatik
-        // rotalari routeRange alanina yazar, routeAddress genellikle bostur.
-        // Bos rota listesi TUN kuruldugu halde trafigin disari sizmasina yol
-        // aciyordu. routeRange her API seviyesinde etkin rota listesidir.
-        val inet4Routes = options.inet4RouteRange
-        val routeCount4 = drainTunItems(TUN_MAX_ROUTES, "IPv4 rotalari",
-            inet4Routes::hasNext, inet4Routes::next) { p ->
-            b.addRoute(p.address(), p.prefix())
+        var routeCount4 = 0
+        var routeCount6 = 0
+        var excludeCount4 = 0
+        var excludeCount6 = 0
+        var dnsCount = 0
+        if (options.autoRoute) {
+            val modernApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val routeAddress4 = if (modernApi) {
+                val routes = options.inet4RouteAddress
+                collectTunItems(TUN_MAX_ROUTES, "IPv4 routeAddress", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val routeAddress6 = if (modernApi) {
+                val routes = options.inet6RouteAddress
+                collectTunItems(TUN_MAX_ROUTES, "IPv6 routeAddress", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val routeRange4 = if (!modernApi) {
+                val routes = options.inet4RouteRange
+                collectTunItems(TUN_MAX_ROUTES, "IPv4 routeRange", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val routeRange6 = if (!modernApi) {
+                val routes = options.inet6RouteRange
+                collectTunItems(TUN_MAX_ROUTES, "IPv6 routeRange", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val excludes4 = if (modernApi) {
+                val routes = options.inet4RouteExcludeAddress
+                collectTunItems(TUN_MAX_ROUTES, "IPv4 rota haricleri", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val excludes6 = if (modernApi) {
+                val routes = options.inet6RouteExcludeAddress
+                collectTunItems(TUN_MAX_ROUTES, "IPv6 rota haricleri", routes::hasNext,
+                    routes::next).map { it.toTunPrefix() }
+            } else emptyList()
+            val plan = planTunRoutes(
+                sdkInt = Build.VERSION.SDK_INT,
+                hasInet4Address = addressCount4 > 0,
+                hasInet6Address = addressCount6 > 0,
+                routeAddress4 = routeAddress4,
+                routeAddress6 = routeAddress6,
+                routeRange4 = routeRange4,
+                routeRange6 = routeRange6,
+                routeExcludeAddress4 = excludes4,
+                routeExcludeAddress6 = excludes6,
+            )
+            routeCount4 = plan.inet4.size
+            routeCount6 = plan.inet6.size
+            excludeCount4 = plan.inet4Excludes.size
+            excludeCount6 = plan.inet6Excludes.size
+            plan.inet4.forEach { route ->
+                if (plan.useExcludeRouteApi) b.addRoute(route.toIpPrefix())
+                else b.addRoute(route.address, route.prefix)
+            }
+            plan.inet6.forEach { route ->
+                if (plan.useExcludeRouteApi) b.addRoute(route.toIpPrefix())
+                else b.addRoute(route.address, route.prefix)
+            }
+            if (plan.useExcludeRouteApi) {
+                plan.inet4Excludes.forEach { b.excludeRoute(it.toIpPrefix()) }
+                plan.inet6Excludes.forEach { b.excludeRoute(it.toIpPrefix()) }
+            }
+            val dnsServers = options.dnsServerAddress
+            dnsCount = drainTunItems(TUN_MAX_DNS_SERVERS, "DNS sunuculari",
+                dnsServers::hasNext, dnsServers::next) { b.addDnsServer(it) }
         }
-        val inet6Routes = options.inet6RouteRange
-        val routeCount6 = drainTunItems(TUN_MAX_ROUTES, "IPv6 rotalari",
-            inet6Routes::hasNext, inet6Routes::next) { p ->
-            b.addRoute(p.address(), p.prefix())
-        }
-        val dnsServers = options.dnsServerAddress
-        val dnsCount = drainTunItems(TUN_MAX_DNS_SERVERS, "DNS sunuculari",
-            dnsServers::hasNext, dnsServers::next) { b.addDnsServer(it) }
-        Log.i("FlareVPN", "TUN routes: v4=$routeCount4 v6=$routeCount6 " +
+        val tunSummary = "TUN routes: v4=$routeCount4 v6=$routeCount6 " +
+            "excludes: v4=$excludeCount4 v6=$excludeCount6 " +
             "addresses: v4=$addressCount4 v6=$addressCount6 dns=$dnsCount " +
             "mtu=${options.mtu} autoRoute=${options.autoRoute} " +
-            "underlying=${currentNetwork?.networkHandle ?: -1}")
+            "routeApi=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "address" else "range"} " +
+            "underlying=${currentNetwork?.networkHandle ?: -1}"
+        Log.i("FlareVPN", tunSummary)
         // Kendi indirme/API isteklerimiz fiziksel ağdan gitsin; diğer uygulamalar TUN'a girsin.
         b.addDisallowedApplication(context.packageName)
+        val previous = vpn.tunDescriptor
         val pfd = b.establish() ?: error("TUN açılamadı")
+        DiagnosticLog.log("tun-opened", tunSummary)
         vpn.tunDescriptor = pfd
+        runCatching { previous?.close() }
         return pfd.fd
     }
 
@@ -239,3 +297,8 @@ internal fun networkInterfaceFlags(
     if (supportsMulticast) flags = flags or 0x20 // IFF_MULTICAST
     return flags
 }
+
+private fun RoutePrefix.toTunPrefix(): TunPrefix = TunPrefix(address(), prefix())
+
+private fun TunPrefix.toIpPrefix(): IpPrefix =
+    IpPrefix(InetAddress.getByName(address), prefix)

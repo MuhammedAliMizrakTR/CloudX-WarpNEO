@@ -152,10 +152,15 @@ def export_singbox(record: ProfileRecord, options: ExportOptions) -> str:
             "tag": "in",
             "interface_name": options.interface_name,
             "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
-            "mtu": 1500,
+            # WARP iç MTU'su 1280 olduğunda Android/Linux TUN da aynı sınırı
+            # kullanmalı; 1500 bırakılırsa büyük TCP/UDP paketleri dış WG
+            # kapsülüne sığmaz ve hız testleri takılır.
+            "mtu": int(profile.mtu),
             "auto_route": True,
             "strict_route": False,
-            "stack": "mixed",
+            # Android'de mixed stack TCP NAT'ı yerel listener'a geri yazımı
+            # bazı cihazlarda takılabilir; TCP ve UDP'yi gVisor yönetir.
+            "stack": "gvisor",
         }],
         "endpoints": [warp_endpoint],
         "outbounds": outbounds,

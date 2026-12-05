@@ -31,11 +31,20 @@ class SingBoxConfigTest {
             .getJSONObject(0).getString("action"))
         assertEquals("172.19.0.1/30", inbound.getJSONArray("address").getString(0))
         assertEquals("fdfe:dcba:9876::1/126", inbound.getJSONArray("address").getString(1))
+        assertEquals("TUN MTU must not exceed the WARP inner MTU",
+            endpoint.getInt("mtu"), inbound.getInt("mtu"))
+        assertEquals(1280, inbound.getInt("mtu"))
+        assertEquals("gvisor", inbound.getString("stack"))
         val peer = endpoint.getJSONArray("peers").getJSONObject(0)
         assertEquals("162.159.192.2", peer.getString("address"))
         assertEquals(2408, peer.getInt("port"))
         assertEquals("warp-out", config.getJSONObject("route").getString("final"))
+        assertEquals("bootstrap", endpoint.getString("domain_resolver"))
         assertTrue(config.getJSONArray("outbounds").toString().contains("\"tag\":\"direct\""))
+        val probe = config.getJSONArray("inbounds").getJSONObject(1)
+        assertEquals("mixed", probe.getString("type"))
+        assertEquals("127.0.0.1", probe.getString("listen"))
+        assertEquals(SingBoxConfig.DEFAULT_PROBE_PORT, probe.getInt("listen_port"))
     }
 
     @Test
@@ -53,6 +62,28 @@ class SingBoxConfigTest {
         val outbounds = config.getJSONArray("outbounds")
         val tags = (0 until outbounds.length()).map { outbounds.getJSONObject(it).getString("tag") }
         assertTrue(tags.containsAll(listOf("direct", "exit-proxy")))
+        val proxyOutbound = (0 until outbounds.length())
+            .map { outbounds.getJSONObject(it) }
+            .first { it.getString("tag") == "exit-proxy" }
+        assertEquals("bootstrap", proxyOutbound.getString("domain_resolver"))
+    }
+
+    @Test
+    fun shadowsocksUdpOverTcpIsOptInForFallback() {
+        val proxy = ProxyEntry(
+            scheme = "ss", name = "ss", host = "192.0.2.10", port = 8388,
+            method = "aes-256-gcm", password = "test",
+        )
+        assertFalse(SingBoxConfig.proxyOutbound(proxy).has("udp_over_tcp"))
+        assertTrue(SingBoxConfig.proxyOutbound(proxy, udpOverTcp = true)
+            .getJSONObject("udp_over_tcp").length() == 0)
+    }
+
+    @Test
+    fun socksUdpOverTcpUsesNativeSingBoxOption() {
+        val proxy = ProxyEntry(scheme = "socks5", name = "socks", host = "192.0.2.11", port = 1080)
+        assertTrue(SingBoxConfig.proxyOutbound(proxy, udpOverTcp = true)
+            .getJSONObject("udp_over_tcp").length() == 0)
     }
 
     @Test

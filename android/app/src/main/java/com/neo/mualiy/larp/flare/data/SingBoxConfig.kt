@@ -5,11 +5,22 @@ import org.json.JSONObject
 
 /** Python `exporters.py::export_singbox` çıktısının Android karşılığı. */
 object SingBoxConfig {
+    const val DEFAULT_PROBE_PORT = 18080
+    // WARP'in iç IP paketleri 1280 bayttır. Android TUN da aynı MTU'yu
+    // kullanmalı; aksi halde küçük IP/HTTPS/STUN testleri geçerken büyük TCP/UDP
+    // aktarımları WireGuard kapsüllemesinde parçalanıp yarım kalır.
+    const val WARP_MTU = 1280
+    const val TUN_MTU = WARP_MTU
 
-    fun build(profile: WarpProfile, proxy: ProxyEntry? = null): String {
+    fun build(
+        profile: WarpProfile,
+        proxy: ProxyEntry? = null,
+        probePort: Int = DEFAULT_PROBE_PORT,
+        udpOverTcp: Boolean = false,
+    ): String {
         val endpoint = EndpointParser.parse(profile.endpointHost, profile.endpointPort)
         val root = JSONObject()
-        root.put("log", JSONObject().put("level", "info").put("timestamp", true))
+        root.put("log", JSONObject().put("level", "debug").put("timestamp", true))
         root.put("dns", JSONObject().apply {
             put("servers", JSONArray().apply {
                 // Yalnızca WARP/proxy uç noktalarını çözen fiziksel ağ DNS'i.
@@ -29,22 +40,38 @@ object SingBoxConfig {
             })
             put("final", "warp-dns")
         })
-        root.put("inbounds", JSONArray().put(JSONObject().apply {
-            put("type", "tun"); put("tag", "in"); put("interface_name", "flare0")
-            // sing-box 1.12+ eski inet4_address/inet6_address alanlarını reddeder.
-            put("address", JSONArray().put("172.19.0.1/30")
-                .put("fdfe:dcba:9876::1/126"))
-            put("mtu", 1500); put("auto_route", true); put("strict_route", false)
-            // sniff artık route rule action'ı; inbound alanı sing-box 1.13'te kaldırıldı.
-            put("stack", "mixed")
-        }))
+        root.put("inbounds", JSONArray().apply {
+            put(JSONObject().apply {
+                put("type", "tun"); put("tag", "in"); put("interface_name", "flare0")
+                // sing-box 1.12+ eski inet4_address/inet6_address alanlarını reddeder.
+                put("address", JSONArray().put("172.19.0.1/30")
+                    .put("fdfe:dcba:9876::1/126"))
+                put("mtu", TUN_MTU); put("auto_route", true); put("strict_route", false)
+                // sniff artık route rule action'ı; inbound alanı sing-box 1.13'te kaldırıldı.
+                // Android'de mixed stack TCP NAT'ı yerel listener'a geri yazımı
+                // bazı cihazlarda takıldığı için TCP ve UDP'yi gVisor yönetir.
+                put("stack", "gvisor")
+            })
+            // Uygulama kendi TUN politikasından muaf. Bağlantı testini bu
+            // yalnızca localhost dinleyen girişten geçirerek aynı WARP/proxy
+            // zincirini zorunlu olarak kullanıyoruz.
+            if (probePort > 0) {
+                put(JSONObject().apply {
+                    put("type", "mixed"); put("tag", "flare-probe")
+                    put("listen", "127.0.0.1"); put("listen_port", probePort)
+                })
+            }
+        })
 
         val warpEndpoint = JSONObject().apply {
             put("type", "wireguard"); put("tag", "warp-out")
             put("address", JSONArray().apply {
                 profile.wireGuardAddresses().forEach { put(it) }
             })
-            put("private_key", profile.privateKey); put("mtu", 1280)
+            put("private_key", profile.privateKey); put("mtu", WARP_MTU)
+            // Uç nokta alan adıysa WARP DNS'ine geri düşmeden fiziksel
+            // ağdaki bootstrap DNS ile çözümlenir.
+            put("domain_resolver", "bootstrap")
             put("peers", JSONArray().put(JSONObject().apply {
                 put("address", endpoint.host); put("port", endpoint.port)
                 put("public_key", profile.peerPublicKey)
@@ -60,7 +87,10 @@ object SingBoxConfig {
         // bootstrap DNS ve platform ağ erişimi açıkça tanımlanmalı; aksi halde
         // "direct" detour'u bulunamayan bir outbound'a işaret eder.
         outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
-        proxy?.let { outbounds.put(proxyOutbound(it)) }
+        proxy?.let {
+            outbounds.put(proxyOutbound(it, udpOverTcp = udpOverTcp)
+                .put("domain_resolver", "bootstrap"))
+        }
         root.put("outbounds", outbounds)
         root.put("route", JSONObject().apply {
             put("rules", JSONArray().put(JSONObject().put("action", "sniff")))
@@ -74,7 +104,11 @@ object SingBoxConfig {
         "hysteria2", "hy2", "hysteria", "tuic", "http", "https",
     )
 
-    fun proxyOutbound(e: ProxyEntry, tag: String = "exit-proxy"): JSONObject {
+    fun proxyOutbound(
+        e: ProxyEntry,
+        tag: String = "exit-proxy",
+        udpOverTcp: Boolean = false,
+    ): JSONObject {
         val scheme = e.scheme.lowercase()
         val type = when (scheme) {
             "socks5", "socks5h", "socks" -> "socks"
@@ -96,8 +130,12 @@ object SingBoxConfig {
                 out.put("version", "5")
                 if (e.uuid.isNotBlank()) out.put("username", e.uuid)
                 if (e.password.isNotBlank()) out.put("password", e.password)
+                if (udpOverTcp) out.put("udp_over_tcp", JSONObject())
             }
-            "ss" -> out.put("method", e.method).put("password", e.password)
+            "ss" -> {
+                out.put("method", e.method).put("password", e.password)
+                if (udpOverTcp) out.put("udp_over_tcp", JSONObject())
+            }
             "trojan" -> out.put("password", e.password)
             "vless" -> {
                 out.put("uuid", e.uuid)

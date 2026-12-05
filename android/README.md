@@ -16,7 +16,8 @@ No-root Android uygulaması: **WARP/WireGuard çıkışı + ücretsiz subscripti
 2. **Abonelikler** sekmesinden önerilen ücretsiz GitHub kaynaklarından birini ekleyin.
 3. **Proxy'ler** sekmesinde ülke/bayrak ve sağlık filtrelerini kullanın. **Yenile** yalnızca abonelikleri indirir ve ülkeleri çözer; otomatik ağ testi yapmaz.
 4. İstediğinizde **TCP testi** düğmesine dokunun. Test, NekoBox/Mihomo'daki gibi yalnızca proxy sunucusunun TCP portuna bağlantı kurar; HTTP URL isteği veya sing-box test servisi başlatmaz. Başarılı proxy'ler TCP gecikmesine göre sıralanır. Başarısız proxy'ler kırmızı gösterilir ve seçilemez; kullanıcıdan başka bir proxy seçmesi istenir.
-5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin.
+5. **Bağlantı** sekmesinden VPN'yi başlatın ve Android VPN iznini verin. Uygulama bağlı demeden önce fiziksel ağ, VPN çıkış IP'si, HTTPS/204 ve UDP/STUN erişimini doğrular.
+6. Sorun olursa **Yeniden doğrula** düğmesini kullanın ve **Kaydı paylaş** ile gizlilik filtreli tanılama kaydını dışa aktarın.
 
 İsterseniz proxy seçmeden doğrudan WARP de kullanabilirsiniz. `sn://` kısayolları, base64/URI listeleri ve basit Clash YAML desteklenir. Ülke bilgisi önce proxy adından (Türkçe, İngilizce, Çince, bayrak ve ülke kodu), sonra önbellekli toplu IP coğrafyasından çözülür. TCP testi WARP profili gerektirmez; 24 eşzamanlı bağlantı ve en fazla 2,5 saniyelik port bağlantısı süresiyle çalışır, toplam test bütçesi 45 saniyedir.
 
@@ -37,6 +38,13 @@ uygulama paketleri
 ```
 
 WARP çıkış socket'leri `VpnService.protect(fd)` ile fiziksel ağa yönlendirilir. Proxy sunucusu ve WARP uç noktası alan adları için ayrı `bootstrap` DNS kullanılır; kullanıcı DNS trafiği WARP üzerinden gider. Böylece `proxy → DNS → WARP → proxy` döngüsü kurulmaz.
+
+TUN MTU'su WARP iç MTU'suyla aynı **1280** bayttır. 1500 bırakıldığında küçük IP/HTTPS/STUN doğrulamaları geçebilirken büyük TCP/UDP aktarımları WireGuard kapsülünde takılabilir. TCP ve UDP yönlendirmesi için `gvisor` stack kullanılır; `mixed` stack'in Android yerel TCP NAT geri yazımı bazı cihazlarda bağlantıların takılmasına yol açabilir. Android 13+ rotaları `routeAddress` + `excludeRoute`, eski sürümler `routeRange` ile kurulur; TUN descriptor'ı blocking moda zorlanmaz.
+
+## Sorun giderme
+
+- `EXIT_PROXY_HTTP_530`: Seçilen çıkış proxy'si HTTP 530 yanıtı verdi. Bu genellikle proxy sunucusunun veya Cloudflare origin'ının yanıt vermediği anlamına gelir; başka bir UDP-capable proxy seçin.
+- IP/HTTPS/STUN doğrulandı ama hız testi bulunamıyor/yavaşsa: Önce doğrudan WARP ile deneyin, ardından farklı bir proxy seçin. Tanılama kaydındaki `tun-opened` satırı MTU ve rota sayılarını gösterir.
 
 ## Kaynaktan derleme
 
@@ -59,9 +67,9 @@ apksigner sign \
   --ks-key-alias mualiy \
   --ks-pass env:STORE_PASSWORD \
   --key-pass env:KEY_PASSWORD \
-  --out dist/CloudX-Flare-v0.1.12.apk \
+  --out dist/CloudX-Flare-v0.1.13.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
-apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.12.apk
+apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.13.apk
 ```
 
 ## İmza
@@ -69,10 +77,12 @@ apksigner verify --verbose --print-certs dist/CloudX-Flare-v0.1.12.apk
 Bu uygulama için ayrı bir RSA 4096 release anahtarı oluşturulmuştur. Sertifika SHA-256:
 
 ```text
-BE:4A:72:9A:14:21:C3:61:04:3D:CA:F6:0E:2F:55:D9:7D:BB:D6:E2:AA:96:7F:37:44:2B:FB:0E:49:9A:3A:0F
+1D:18:12:E7:2F:63:76:A1:67:E3:D7:54:11:23:AD:3F:74:E5:7F:6E:29:77:2E:49:00:59:82:62:60:D9:36:C5
 ```
 
 Anahtar ve parola dosyaları `android/secrets/` altında tutulur ve `.gitignore` ile dışlanır. Bir sonraki sürümde aynı imzayı korumak için bu anahtarı güvenli bir yerde yedekleyin.
+
+> **İmza anahtarı:** v0.1.12 yeni bir release anahtarıyla imzalanmıştı; v0.1.13 aynı anahtarı kullanır ve v0.1.12 üzerine doğrudan yüklenebilir. v0.1.11 veya öncesi sürümlerden yükseltmede WireGuard profillerinizi dışa aktarıp uygulama verilerinizi yedekleyin, ardından eski uygulamayı kaldırıp v0.1.13 APK'yı kurun.
 
 ## Üçüncü taraf lisanslar
 

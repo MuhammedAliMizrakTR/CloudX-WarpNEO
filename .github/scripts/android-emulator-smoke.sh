@@ -9,6 +9,7 @@ WARP_EVIDENCE="$GITHUB_WORKSPACE/emulator-warp.txt"
 
 cleanup() {
   adb logcat -d > "$GITHUB_WORKSPACE/emulator-logcat.txt" 2>&1 || true
+  adb shell run-as "$PACKAGE" cat files/diagnostics/flare-vpn.log > "$GITHUB_WORKSPACE/emulator-flare-diagnostics.txt" 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -100,7 +101,7 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
 
   connected=false
   attempt=0
-  while [ "$attempt" -lt 45 ]; do
+  while [ "$attempt" -lt 120 ]; do
     sleep 2
     if $UI has-text "Korumasın"; then
       connected=true
@@ -118,8 +119,30 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     echo "::error::Timed out waiting for VPN connected state"
     exit 1
   fi
-  echo "VPN TUN connected; waiting for asynchronous WARP handshake" | tee -a "$WARP_EVIDENCE"
-  sleep 8
+  echo "VPN reported verified connected state" | tee -a "$WARP_EVIDENCE"
+  if ! $UI has-text --contains "Doğrulandı"; then
+    $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+    echo "::error::Connected UI is missing verification evidence"
+    exit 1
+  fi
+  # UIAutomator ekran görüntüsündeki metinler yalnızca ekranda görünenleri
+  # içerir. Çıkış IP'si bazen ilk doğrulamadan sonra görünürlükten çıkar;
+  # kanıtı sağlam tutmak için uygulamanın kendi günlüğünden de doğrula.
+  FLARE_LOG="$GITHUB_WORKSPACE/emulator-flare-vpn.log"
+  adb shell run-as "$PACKAGE" cat files/diagnostics/flare-vpn.log > "$FLARE_LOG" 2>&1 || true
+  for evidence in '[verify-success]' 'http=204' 'udp=' 'exit='; do
+    if ! grep -Fq "$evidence" "$FLARE_LOG"; then
+      echo "::error::Missing VPN verification log evidence: $evidence"
+      exit 1
+    fi
+    echo "verification log evidence: $evidence" | tee -a "$WARP_EVIDENCE"
+  done
+
+  adb shell input swipe 500 1500 500 500 300 >/dev/null 2>&1 || true
+  sleep 1
+  $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
+  $UI has-text --contains "HTTPS/204: HTTP 204"
+  $UI has-text --contains "UDP/STUN:"
 
   printf '\n=== ip route ===\n' >> "$WARP_EVIDENCE"
   adb shell ip route >> "$WARP_EVIDENCE" 2>&1 || true
@@ -153,6 +176,54 @@ if [ "${WARP_E2E:-false}" = "true" ]; then
     echo "::error::DNS/internet probe failed"
     exit 1
   fi
+
+  # 1200 bayt yük 1280 TUN sınırının altında kalır ve parçalanma gerektirmez.
+  printf '\n=== unfragmented large ping through TUN (1200-byte payload) ===\n' >> "$WARP_EVIDENCE"
+  if ! adb shell ping -c 2 -w 10 -s 1200 1.1.1.1 >> "$WARP_EVIDENCE" 2>&1; then
+    echo "::error::Unfragmented large-packet TUN probe failed"
+    exit 1
+  fi
+
+  # Speedtest tipi aktarımı TCP segmentlerine dayanır. Android shell içinde
+  # çalışan küçük Java probe'u HTTPS üzerinden en az 64 KB indirerek büyük
+  # TCP aktarımını TUN üzerinden doğrular. nc/80 kontrolü bazı ağlarda
+  # güvenilir olduğundan emülatör smoke testinde kullanılmaz.
+  PROBE_DIR="${RUNNER_TEMP:-/tmp}/cloudx-tun-probe"
+  PROBE_JAR="$PROBE_DIR/cloudx-tun-probe.jar"
+  D8=$(find "$ANDROID_HOME/build-tools" -type f -name d8 | sort -V | tail -1)
+  if [ -z "$D8" ] || [ ! -x "$D8" ]; then
+    echo "::error::Android d8 was not found"
+    exit 1
+  fi
+  rm -rf "$PROBE_DIR"
+  mkdir -p "$PROBE_DIR"
+  PROBE_BUILD_LOG="$GITHUB_WORKSPACE/emulator-tun-probe-build.log"
+  if ! javac --release 8 -d "$PROBE_DIR" "$GITHUB_WORKSPACE/.github/scripts/CloudXTunProbe.java" > "$PROBE_BUILD_LOG" 2>&1; then
+    cat "$PROBE_BUILD_LOG"
+    echo "::error::Could not compile the TUN HTTPS probe"
+    exit 1
+  fi
+  if ! "$D8" --min-api 24 --output "$PROBE_JAR" "$PROBE_DIR/CloudXTunProbe.class" >> "$PROBE_BUILD_LOG" 2>&1; then
+    cat "$PROBE_BUILD_LOG"
+    echo "::error::Could not dex the TUN HTTPS probe"
+    exit 1
+  fi
+  HTTP_EVIDENCE="$GITHUB_WORKSPACE/emulator-tun-http.txt"
+  printf '\n=== large HTTPS response through TUN ===\n' >> "$WARP_EVIDENCE"
+  if ! adb push "$PROBE_JAR" /data/local/tmp/cloudx-tun-probe.jar > "$HTTP_EVIDENCE" 2>&1; then
+    cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+    echo "::error::Could not install the TUN HTTPS probe"
+    exit 1
+  fi
+  if ! adb shell dalvikvm -cp /data/local/tmp/cloudx-tun-probe.jar CloudXTunProbe \
+      https://www.cloudflare.com/ 65536 >> "$HTTP_EVIDENCE" 2>&1; then
+    cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+    echo "::error::Large HTTPS transfer through TUN failed"
+    exit 1
+  fi
+  cat "$HTTP_EVIDENCE" >> "$WARP_EVIDENCE"
+  grep -q 'TUN_HTTPS_OK status=2.. bytes=' "$HTTP_EVIDENCE"
+
   echo "WARP VPN internet probes passed" | tee -a "$WARP_EVIDENCE"
   $UI dump "$GITHUB_WORKSPACE/emulator-warp-ui.xml"
   echo "::endgroup::"
