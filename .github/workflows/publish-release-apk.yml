@@ -149,7 +149,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null
           set +e
           gh release upload "$RELEASE_TAG" \
             CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber \
