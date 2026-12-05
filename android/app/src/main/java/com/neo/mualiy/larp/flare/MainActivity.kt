@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -205,8 +207,11 @@ private fun FlareApp(
         topBar = {
             TopAppBar(title = {
                 Column {
-                    Text("CloudX Flare", fontWeight = FontWeight.Bold)
-                    Text("WARP + ücretsiz çıkış proxy'si", style = MaterialTheme.typography.labelMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(painterResource(R.drawable.ic_flare_foreground), contentDescription = null, modifier = Modifier.size(26.dp))
+                        Text("CloudX Flare", fontWeight = FontWeight.Bold)
+                    }
+                    Text("Larpflare", style = MaterialTheme.typography.labelMedium)
                 }
             })
         },
@@ -231,9 +236,9 @@ private fun FlareApp(
             when (tab) {
                 Tab.HOME -> HomeScreen(ui, vpn, onConnect = ::connect,
                     onDisconnect = vm::disconnect, onRetest = vm::retest,
-                    onShareDiagnostics = onShareDiagnostics, onNavigate = { tab = it })
-                Tab.PROXIES -> ProxiesScreen(ui, vm::selectProxy, vm::refreshSubscriptions,
-                    vm::testProxies, onNavigate = { tab = it })
+                    onShareDiagnostics = onShareDiagnostics, onSpeedTest = vm::runSpeedTest, onNavigate = { tab = it })
+                Tab.PROXIES -> ProxiesScreen(ui, vm::selectProxy, vm::toggleFavorite, vm::refreshSubscriptions,
+                    vm::testProxies, vm::testUdpRoute, onNavigate = { tab = it })
                 Tab.SUBS -> SubscriptionsScreen(ui, vm::addSubscription,
                     vm::removeSubscription, vm::refreshSubscriptions)
                 Tab.PROFILES -> ProfilesScreen(ui, vm::registerWarp, vm::importProfile,
@@ -252,6 +257,7 @@ private fun HomeScreen(
     onDisconnect: () -> Unit,
     onRetest: () -> Unit,
     onShareDiagnostics: () -> Unit,
+    onSpeedTest: () -> Unit,
     onNavigate: (Tab) -> Unit,
 ) {
     val profile = ui.profiles.lastOrNull()
@@ -276,7 +282,7 @@ private fun HomeScreen(
                     }
                     Column {
                         Text(when (vpn.state) {
-                            VpnState.CONNECTED -> "Korumasın"
+                            VpnState.CONNECTED -> "Bağlı"
                             VpnState.CONNECTING -> "Bağlanıyor"
                             VpnState.DISCONNECTING -> "Kapatılıyor"
                             VpnState.ERROR -> "Bağlantı hatası"
@@ -296,6 +302,14 @@ private fun HomeScreen(
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(24.dp)) {
                     Text(if (active) "VPN'yi durdur" else "VPN'yi başlat")
+                }
+                if (vpn.state == VpnState.CONNECTED) {
+                    FilledTonalButton(onClick = onSpeedTest, enabled = !ui.speedTestBusy,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(if (ui.speedTestBusy) "Hız testi çalışıyor…" else "Hız testi")
+                    }
+                    if (ui.speedTestResult.isNotBlank()) Text(ui.speedTestResult,
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 if (profile == null) Text("Başlamak için WARP sekmesinden hesapsız profil oluştur.",
                     style = MaterialTheme.typography.bodySmall)
@@ -341,7 +355,7 @@ private fun HomeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = onRetest,
                             enabled = vpn.state == VpnState.CONNECTED,
-                            modifier = Modifier.weight(1f)) { Text("Yeniden doğrula") }
+                            modifier = Modifier.weight(1f)) { Text("UDP/STUN testi") }
                         OutlinedButton(onClick = onShareDiagnostics,
                             modifier = Modifier.weight(1f)) { Text("Kaydı paylaş") }
                     }
@@ -395,8 +409,10 @@ private fun SectionTitle(text: String) {
 private fun ProxiesScreen(
     ui: FlareUiState,
     onSelect: (ProxyEntry?) -> Unit,
+    onFavorite: (ProxyEntry) -> Unit,
     onRefresh: () -> Unit,
     onTest: () -> Unit,
+    onUdpTest: () -> Unit,
     onNavigate: (Tab) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -404,11 +420,17 @@ private fun ProxiesScreen(
     var udpOnly by rememberSaveable { mutableStateOf(true) }
     var hideUnhealthy by rememberSaveable { mutableStateOf(true) }
     var healthFilter by rememberSaveable { mutableStateOf("all") }
+    var protocol by rememberSaveable { mutableStateOf("all") }
+    var category by rememberSaveable { mutableStateOf("all") }
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
     val countries = remember(ui.proxies) {
         ui.proxies.map { normalizeCountryCode(it.country).ifBlank { "?" } }.distinct().sorted()
     }
     val filtered = ui.proxies.filter {
         (country.isBlank() || normalizeCountryCode(it.country).ifBlank { "?" } == country) &&
+        (protocol == "all" || it.scheme.equals(protocol, true) ||
+            (protocol == "hysteria2" && it.scheme.equals("hy2", true))) &&
+        (category != "favorites" || it.stableId in ui.favoriteProxyIds) &&
         (!udpOnly || it.udpCapable) &&
         (!hideUnhealthy || it.health != ProxyHealth.UNHEALTHY) &&
         (healthFilter == "all" ||
@@ -426,35 +448,54 @@ private fun ProxiesScreen(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true,
             label = { Text("Proxy, sunucu veya ülke ara") })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Yalnızca UDP-capable", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = udpOnly, onCheckedChange = { udpOnly = it })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                item { FilterChip(selected = category == "all", onClick = { category = "all" }, label = { Text("Tümü") }) }
+                item { FilterChip(selected = category == "favorites", onClick = { category = if (category == "favorites") "all" else "favorites" }, label = { Text("★ Favoriler ${ui.favoriteProxyIds.size}") }) }
+            }
+        TextButton(onClick = { filtersExpanded = !filtersExpanded }) {
+            Text(if (filtersExpanded) "Filtreleri gizle" else "Ülke, protokol ve durum filtreleri ▾")
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 8.dp)) {
-            item { FilterChip(selected = country.isBlank(), onClick = { country = "" },
-                label = { Text("Tümü") }) }
-            items(countries) { code -> FilterChip(selected = country == code,
-                onClick = { country = if (country == code) "" else code },
-                label = { Text("${flag(code)} ${if (code == "?") "Bilinmiyor" else countryName(code)}") }) }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp)) {
-            item { FilterChip(selected = healthFilter == "all", onClick = { healthFilter = "all" },
-                label = { Text("Tüm durumlar") }) }
-            item { FilterChip(selected = healthFilter == "healthy", onClick = { healthFilter = "healthy" },
-                label = { Text("Sağlıklı ${ui.proxies.count { it.health == ProxyHealth.HEALTHY }}") }) }
-            item { FilterChip(selected = healthFilter == "unhealthy", onClick = {
-                healthFilter = "unhealthy"; hideUnhealthy = false
-            },
-                label = { Text("Bağlanamayan ${ui.proxies.count { it.health == ProxyHealth.UNHEALTHY }}") }) }
-            item { FilterChip(selected = healthFilter == "unknown", onClick = { healthFilter = "unknown" },
-                label = { Text("Test edilmemiş") }) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Bağlanamayanları gizle", Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = hideUnhealthy, onCheckedChange = { hideUnhealthy = it })
+        if (filtersExpanded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Yalnızca UDP-capable", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = udpOnly, onCheckedChange = { udpOnly = it })
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                item { FilterChip(selected = protocol == "all", onClick = { protocol = "all" }, label = { Text("Tüm protokoller") }) }
+                items((ui.proxies.map { if (it.scheme.equals("hy2", true)) "hysteria2" else it.scheme.lowercase() } + listOf("hysteria2", "ss", "trojan", "vless", "vmess"))
+                    .distinct().sorted()) { scheme ->
+                    val count = ui.proxies.count { it.scheme.equals(scheme, true) ||
+                        (scheme == "hysteria2" && it.scheme.equals("hy2", true)) }
+                    FilterChip(selected = protocol == scheme, onClick = { protocol = if (protocol == scheme) "all" else scheme },
+                        label = { Text("${scheme.uppercase()} · $count") })
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)) {
+                item { FilterChip(selected = country.isBlank(), onClick = { country = "" },
+                    label = { Text("Tümü") }) }
+                items(countries) { code -> FilterChip(selected = country == code,
+                    onClick = { country = if (country == code) "" else code },
+                    label = { Text("${flag(code)} ${if (code == "?") "Bilinmiyor" else countryName(code)}") }) }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)) {
+                item { FilterChip(selected = healthFilter == "all", onClick = { healthFilter = "all" },
+                    label = { Text("Tüm durumlar") }) }
+                item { FilterChip(selected = healthFilter == "healthy", onClick = { healthFilter = "healthy" },
+                    label = { Text("Sağlıklı ${ui.proxies.count { it.health == ProxyHealth.HEALTHY }}") }) }
+                item { FilterChip(selected = healthFilter == "unhealthy", onClick = {
+                    healthFilter = "unhealthy"; hideUnhealthy = false
+                },
+                    label = { Text("Bağlanamayan ${ui.proxies.count { it.health == ProxyHealth.UNHEALTHY }}") }) }
+                item { FilterChip(selected = healthFilter == "unknown", onClick = { healthFilter = "unknown" },
+                    label = { Text("Test edilmemiş") }) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Bağlanamayanları gizle", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = hideUnhealthy, onCheckedChange = { hideUnhealthy = it })
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(vertical = 8.dp)) {
@@ -462,7 +503,11 @@ private fun ProxiesScreen(
                 modifier = Modifier.weight(1f)) { Text("Yenile") }
             OutlinedButton(onClick = onTest, enabled = ui.proxies.isNotEmpty() && !ui.loadingProxies,
                 modifier = Modifier.weight(1f)) { Text("TCP testi") }
+            OutlinedButton(onClick = onUdpTest, enabled = true,
+                modifier = Modifier.weight(1f)) { Text("UDP") }
         }
+        Text("TCP testi sunucu portunu kontrol eder; UDP testi yalnızca bağlı VPN rotasındaki STUN trafiğini doğrular.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (ui.loadingProxies) {
             LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             if (ui.progress.isNotBlank()) Text(ui.progress,
@@ -499,7 +544,8 @@ private fun ProxiesScreen(
                         selected.scheme == proxy.scheme && selected.host == proxy.host &&
                             selected.port == proxy.port && selected.uuid == proxy.uuid &&
                             selected.password == proxy.password
-                    } == true, onClick = { onSelect(proxy) })
+                    } == true, favorite = proxy.stableId in ui.favoriteProxyIds,
+                        onFavorite = { onFavorite(proxy) }, onClick = { onSelect(proxy) })
                 }
             }
         }
@@ -507,7 +553,7 @@ private fun ProxiesScreen(
 }
 
 @Composable
-private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, onClick: () -> Unit) {
+private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, favorite: Boolean, onFavorite: () -> Unit, onClick: () -> Unit) {
     Card(onClick = onClick, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
         colors = when {
             selected -> CardDefaults.cardColors(
@@ -522,7 +568,7 @@ private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, onClick: () -> Unit)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${flag(proxy.country)} ${proxy.name.ifBlank { proxy.host }}",
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${proxy.host}:${proxy.port} · ${proxy.scheme.uppercase()} · ${countryName(proxy.country)}",
+                Text("${proxy.host}:${proxy.port} · ${if (proxy.scheme.equals("hy2", true)) "HYSTERIA2" else proxy.scheme.uppercase()} · ${countryName(proxy.country)}",
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(buildString {
                     append(when (proxy.health) {
@@ -545,8 +591,9 @@ private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, onClick: () -> Unit)
                     style = MaterialTheme.typography.labelSmall,
                     color = if (proxy.health == ProxyHealth.UNHEALTHY)
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            TextButton(onClick = onFavorite) { Text(if (favorite) "★" else "☆") }
         }
     }
 }

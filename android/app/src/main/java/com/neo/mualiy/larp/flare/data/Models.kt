@@ -100,6 +100,9 @@ data class ProxyEntry(
             else -> false
         }
 
+    val stableId: String
+        get() = listOf(scheme.lowercase(), host.lowercase(), port.toString(), uuid, password, method).joinToString("|")
+
     val selectable: Boolean
         get() = udpCapable && health != ProxyHealth.UNHEALTHY &&
             health != ProxyHealth.UNSUPPORTED
@@ -129,7 +132,7 @@ data class ProxyEntry(
         get() {
             val safe = name.replace(FLAG_REGEX.toRegex(), "").trim()
             val display = if (safe.isNotBlank()) safe else "$host:$port"
-            return "$display  [$scheme${if (country.isNotBlank()) " · $country" else ""}]"
+            return "$display  [${if (scheme.equals("hy2", true)) "hysteria2" else scheme}${if (country.isNotBlank()) " · $country" else ""}]"
         }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -138,7 +141,8 @@ data class ProxyEntry(
         put("params", JSONObject(params)); put("country", country); put("raw", raw)
         put("source", source); put("url_latency_ms", urlLatencyMs)
         put("health", health.name); put("health_detail", healthDetail)
-        put("checked_at", checkedAt)
+        put("checked_at", checkedAt); put("tcp_rtt_ms", rttMs)
+        if (alive != null) put("alive", alive)
     }
 
     companion object {
@@ -156,6 +160,8 @@ data class ProxyEntry(
                 health = runCatching { ProxyHealth.valueOf(o.optString("health")) }
                     .getOrDefault(ProxyHealth.UNKNOWN),
                 healthDetail = o.optString("health_detail"), checkedAt = o.optLong("checked_at"),
+                rttMs = o.optDouble("tcp_rtt_ms", 0.0),
+                alive = if (o.has("alive") && !o.isNull("alive")) o.optBoolean("alive") else null,
             )
         }
 

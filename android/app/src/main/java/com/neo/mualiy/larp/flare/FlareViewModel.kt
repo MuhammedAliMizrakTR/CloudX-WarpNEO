@@ -39,6 +39,9 @@ data class FlareUiState(
     val subscriptions: List<Subscription> = emptyList(),
     val proxies: List<ProxyEntry> = emptyList(),
     val selectedProxy: ProxyEntry? = null,
+    val favoriteProxyIds: Set<String> = emptySet(),
+    val speedTestBusy: Boolean = false,
+    val speedTestResult: String = "",
     val busy: Boolean = false,
     val loadingProxies: Boolean = false,
     val progress: String = "",
@@ -53,7 +56,9 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load() = FlareUiState(
         profiles = ProfileStore.all(), subscriptions = SubscriptionStore.all(),
+        proxies = SubscriptionStore.savedProxies(),
         selectedProxy = SubscriptionStore.selectedProxy(),
+        favoriteProxyIds = SubscriptionStore.favorites().map { it.stableId }.toSet(),
     )
 
     init {
@@ -62,7 +67,8 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reload() { _ui.update { it.copy(profiles = ProfileStore.all(),
-        subscriptions = SubscriptionStore.all(), selectedProxy = SubscriptionStore.selectedProxy()) } }
+        subscriptions = SubscriptionStore.all(), selectedProxy = SubscriptionStore.selectedProxy(),
+        favoriteProxyIds = SubscriptionStore.favorites().map { it.stableId }.toSet()) } }
 
     fun consumeMessage() { _ui.update { it.copy(message = "") } }
 
@@ -205,7 +211,7 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                         }.awaitAll().flatten()
                     }
                 }
-                val entries = (fetched ?: _ui.value.proxies).distinctBy {
+                val entries = SubscriptionStore.mergeSaved(fetched ?: _ui.value.proxies).distinctBy {
                     Triple(it.scheme, "${it.host}:${it.port}", it.uuid.ifBlank { it.password })
                 }
                 _ui.update { it.copy(proxies = entries,
@@ -258,6 +264,7 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(progress = "TCP testi · $completed/$total · " +
                         "$healthyCount açık") }
                 }
+                withContext(Dispatchers.IO) { SubscriptionStore.saveHealthy(entries) }
                 val unhealthy = entries.count { it.health == ProxyHealth.UNHEALTHY }
                 val unknown = entries.count { it.health == ProxyHealth.UNKNOWN }
                 _ui.update { it.copy(proxies = entries,
@@ -274,6 +281,68 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(loadingProxies = false, progress = "") }
             }
+        }
+    }
+
+    fun toggleFavorite(proxy: ProxyEntry) {
+        val makeFavorite = proxy.stableId !in _ui.value.favoriteProxyIds
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { SubscriptionStore.setFavorite(proxy, makeFavorite) }
+            reload()
+            _ui.update { it.copy(message = if (makeFavorite) "Favorilere eklendi" else "Favorilerden çıkarıldı") }
+        }
+    }
+
+    fun testUdpRoute() {
+        if (VpnRuntime.status.value.state != VpnState.CONNECTED) {
+            _ui.update { it.copy(message = "UDP/STUN rota testi için önce VPN'ye bağlan") }
+            return
+        }
+        VpnController.verify(getApplication())
+    }
+
+    fun runSpeedTest() {
+        if (_ui.value.speedTestBusy) return
+        if (VpnRuntime.status.value.state != VpnState.CONNECTED) {
+            _ui.update { it.copy(message = "Hız testi için önce VPN'ye bağlan") }
+            return
+        }
+        _ui.update { it.copy(speedTestBusy = true, speedTestResult = "Hız testi çalışıyor…") }
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val downloadBytes = 2_000_000
+                    val started = System.nanoTime()
+                    val down = java.net.URL("https://speed.cloudflare.com/__down?bytes=$downloadBytes")
+                        .openConnection() as java.net.HttpURLConnection
+                    down.connectTimeout = 8_000; down.readTimeout = 12_000; down.useCaches = false
+                    val received = down.inputStream.use { input ->
+                        val buffer = ByteArray(16 * 1024); var total = 0L
+                        while (true) { val n = input.read(buffer); if (n < 0) break; total += n }
+                        total
+                    }
+                    down.disconnect()
+                    val downSeconds = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.001)
+                    val payload = ByteArray(250_000)
+                    val upStart = System.nanoTime()
+                    val up = java.net.URL("https://speed.cloudflare.com/__up").openConnection() as java.net.HttpURLConnection
+                    up.connectTimeout = 8_000; up.readTimeout = 12_000; up.requestMethod = "POST"
+                    up.doOutput = true; up.setFixedLengthStreamingMode(payload.size)
+                    up.outputStream.use { it.write(payload) }
+                    val status = up.responseCode
+                    require(status in 200..299) { "Yükleme HTTP $status" }
+                    (up.inputStream)?.use { it.readBytes() }
+                    up.disconnect()
+                    val upSeconds = ((System.nanoTime() - upStart) / 1_000_000_000.0).coerceAtLeast(0.001)
+                    require(received > 0) { "İndirme yanıtı boş" }
+                    "İndir ${(received * 8 / downSeconds / 1_000_000).toInt()} Mbps · " +
+                        "Yükle ${(payload.size * 8 / upSeconds / 1_000_000).toInt()} Mbps · yaklaşık sonuç"
+                }
+                _ui.update { it.copy(speedTestResult = result, message = result) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(speedTestResult = "Hız testi başarısız: ${e.message ?: "ağ hatası"}",
+                    message = "Hız testi başarısız: ${e.message ?: "ağ hatası"}") }
+            } finally { _ui.update { it.copy(speedTestBusy = false) } }
         }
     }
 

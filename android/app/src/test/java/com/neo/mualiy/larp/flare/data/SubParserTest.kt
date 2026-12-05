@@ -77,6 +77,28 @@ class SubParserTest {
     }
 
     @Test
+    fun hysteria2IsParsedFromUriAndClashSubscriptionFormats() {
+        val uri = "hysteria2://secret@hy2.example:443?sni=hy2.example&obfs=salamander&obfs-password=key#HY2"
+        val uriEntry = SubParser.parseSubscription(uri).single()
+        assertEquals("hysteria2", uriEntry.scheme)
+        assertEquals("secret", uriEntry.password)
+        assertTrue(SingBoxConfig.isSupported(uriEntry))
+
+        val clashEntry = SubParser.parseSubscription("""
+            proxies:
+              - name: HY2 node
+                type: hysteria2
+                server: hy2.example
+                port: 443
+                password: secret
+                sni: hy2.example
+        """.trimIndent()).single()
+        assertEquals("hysteria2", clashEntry.scheme)
+        assertEquals("hy2.example", clashEntry.host)
+        assertTrue(SingBoxConfig.isSupported(clashEntry))
+    }
+
+    @Test
     fun migratesRemovedZeroRadikalSubscriptionUrl() {
         assertEquals(
             "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt",

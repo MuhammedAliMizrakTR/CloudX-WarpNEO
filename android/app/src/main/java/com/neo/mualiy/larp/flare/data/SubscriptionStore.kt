@@ -99,6 +99,66 @@ object SubscriptionStore {
     }
 
     @Synchronized
+    fun favorites(): List<ProxyEntry> {
+        val arr = data.optJSONArray("favorite_proxies") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            runCatching { ProxyEntry.fromJson(arr.getJSONObject(i)) }.getOrNull()
+        }
+    }
+
+    @Synchronized
+    fun isFavorite(entry: ProxyEntry): Boolean = favorites().any { it.stableId == entry.stableId }
+
+    @Synchronized
+    fun setFavorite(entry: ProxyEntry, favorite: Boolean) {
+        val entries = favorites().filterNot { it.stableId == entry.stableId }.toMutableList()
+        if (favorite) entries.add(entry.copy())
+        data.put("favorite_proxies", JSONArray().apply { entries.forEach { put(it.toJson()) } })
+        persist()
+    }
+
+    @Synchronized
+    fun savedProxies(): List<ProxyEntry> = mergeSaved(emptyList())
+
+    @Synchronized
+    fun mergeSaved(entries: List<ProxyEntry>): List<ProxyEntry> {
+        val fresh = entries.toMutableList()
+        val retained = (favorites() + entriesForRetention() + listOfNotNull(selectedProxy()))
+            .distinctBy { it.stableId }
+        retained.forEach { saved ->
+            val current = fresh.firstOrNull { it.stableId == saved.stableId }
+            if (current == null) fresh.add(saved)
+            else if (current.health == ProxyHealth.UNKNOWN && saved.health != ProxyHealth.UNKNOWN) {
+                current.health = saved.health
+                current.healthDetail = saved.healthDetail
+                current.checkedAt = saved.checkedAt
+                current.alive = saved.alive
+                current.rttMs = saved.rttMs
+            }
+        }
+        // Store previously tested-good entries only as a refresh fallback; favorites are always retained.
+        return fresh
+    }
+
+    private fun entriesForRetention(): List<ProxyEntry> =
+        (data.optJSONArray("retained_proxies") ?: JSONArray()).let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching { ProxyEntry.fromJson(arr.getJSONObject(i)) }.getOrNull()
+            }
+        }
+
+    @Synchronized
+    fun saveHealthy(entries: List<ProxyEntry>) {
+        val testedIds = entries.map { it.stableId }.toSet()
+        val keep = (entriesForRetention().filter {
+            it.health == ProxyHealth.HEALTHY && it.stableId !in testedIds
+        } + entries.filter { it.health == ProxyHealth.HEALTHY })
+            .distinctBy { it.stableId }.take(100)
+        data.put("retained_proxies", JSONArray().apply { keep.forEach { put(it.toJson()) } })
+        persist()
+    }
+
+    @Synchronized
     fun selectedProxy(): ProxyEntry? {
         val json = data.optJSONObject("selected_proxy") ?: return null
         return runCatching { ProxyEntry.fromJson(json) }.getOrNull()
