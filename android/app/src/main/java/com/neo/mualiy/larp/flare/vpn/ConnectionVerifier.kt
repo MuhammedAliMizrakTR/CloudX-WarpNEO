@@ -71,23 +71,23 @@ class ConnectionVerifier(
         // Fiziksel ağ testi teşhis içindir; tek bir sağlayıcının engellemesi
         // bağlantıyı otomatik olarak başarısız kılmamalı.
         publish("Fiziksel ağ IP'si ölçülüyor")
-        val physicalIp = runCatching {
-            val endpoint = ipEndpoints.first()
+        val physicalIpResult = firstSuccessful(ipEndpoints, "physical-ip") { endpoint ->
             val response = http.get(endpoint, null)
             ensureHttpSuccess(response)
             parseIp(response.body)
-        }.onSuccess {
-            diagnostics = diagnostics.copy(physicalIp = it)
+        }
+        val physicalIp = physicalIpResult.value.orEmpty()
+        if (physicalIp.isNotBlank()) {
+            diagnostics = diagnostics.copy(physicalIp = physicalIp)
             diagnostics = addCheck(diagnostics, ProbeStep("physical-ip", true, "OK",
-                "Fiziksel çıkış IP'si alındı", value = it))
-            DiagnosticLog.log("physical-ip", it)
-            publish("Fiziksel ağ IP'si ölçülüyor")
-        }.onFailure { error ->
-            val step = errorStep("physical-ip", error)
-            diagnostics = addCheck(diagnostics, step)
-            DiagnosticLog.log("physical-ip-failed", "${step.code}: ${step.detail}")
-            publish("Fiziksel ağ IP'si ölçülüyor")
-        }.getOrNull().orEmpty()
+                "Fiziksel çıkış IP'si alındı", physicalIpResult.elapsedMs, physicalIp))
+            DiagnosticLog.log("physical-ip", physicalIp)
+        } else {
+            diagnostics = addCheck(diagnostics, ProbeStep("physical-ip", false,
+                "IP_PROBE_FAILED", physicalIpResult.detail.ifBlank { "Fiziksel IP servisi yanıt vermedi" }))
+            DiagnosticLog.log("physical-ip-failed", physicalIpResult.detail)
+        }
+        publish("Fiziksel ağ IP'si ölçülüyor")
 
         publish("Fiziksel ağ HTTPS erişimi ölçülüyor")
         runCatching {
@@ -232,9 +232,12 @@ class ConnectionVerifier(
     }
 
     companion object {
+        // ipify is filtered by some private-DNS/mobile networks (often as 0.0.0.0).
+        // Use independent plain-text and Cloudflare endpoints instead.
         val DEFAULT_IP_ENDPOINTS = listOf(
-            "https://api.ipify.org?format=json",
+            "https://checkip.amazonaws.com/",
             "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://icanhazip.com/",
         )
         val DEFAULT_URL_ENDPOINTS = listOf(
             "https://www.gstatic.com/generate_204",
@@ -250,6 +253,7 @@ class ConnectionVerifier(
             Regex("\"ip\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)?.let(candidates::add)
             Regex("(?m)^ip=([^\\r\\n]+)").find(body)?.groupValues?.get(1)?.let(candidates::add)
             candidates.firstOrNull(::isIpLiteral)?.let { return it }
+            body.trim().takeIf(::isIpLiteral)?.let { return it }
             throw ProbeException("INVALID_IP_RESPONSE", "Yanıtta geçerli bir IP adresi bulunamadı")
         }
 

@@ -62,6 +62,7 @@ class FlareVpnService : VpnService(), CommandServerHandler {
     @Volatile private var epoch = 0L
     @Volatile private var serviceReady = false
     @Volatile private var verificationTask: ScheduledFuture<*>? = null
+    @Volatile private var startupTask: ScheduledFuture<*>? = null
     private var probePort = 0
     private var uotConfigPath = ""
     private var usingUot = false
@@ -169,6 +170,15 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         nativeFailureCode = null
         lastDiagnostics = VpnDiagnostics()
         val startEpoch = nextEpoch()
+        startupTask?.cancel(true)
+        startupTask = verificationExecutor.schedule({
+            if (isCurrent(startEpoch) && !serviceReady) {
+                failConnection(startEpoch, "PROXY_START_TIMEOUT",
+                    "Tünel 25 saniye içinde başlatılamadı. Proxy sunucusu yavaş, erişilemiyor " +
+                        "veya UDP taşımasını kabul etmiyor; başka bir çıkış proxy'si dene.",
+                    lastDiagnostics)
+            }
+        }, 25, java.util.concurrent.TimeUnit.SECONDS)
         worker.execute { startLibbox(startEpoch, path) }
         return START_NOT_STICKY
     }
@@ -192,6 +202,8 @@ class FlareVpnService : VpnService(), CommandServerHandler {
             created.startOrReloadService(config, OverrideOptions())
             if (!isCurrent(startEpoch)) return
             serviceReady = true
+            startupTask?.cancel(true)
+            startupTask = null
             DiagnosticLog.log("libbox-started", "TUN açıldı; bağlantı henüz doğrulanmadı")
             beginVerification("startup", startEpoch)
         } catch (cancelled: CancellationException) {
@@ -260,15 +272,21 @@ class FlareVpnService : VpnService(), CommandServerHandler {
 
         val diagnostics = outcome.diagnostics
         lastDiagnostics = diagnostics
-        if (nativeFailureCode == "EXIT_PROXY_HTTP_530" &&
+        if (nativeFailureCode in setOf("EXIT_PROXY_HTTP_530", "EXIT_PROXY_AUTH_FAILED") &&
             ProfileLabel.currentProxyLabel().isNotBlank()) {
-            val detail = "Çıkış proxy'si HTTP 530 döndürdü. Proxy sunucusu veya " +
-                "Cloudflare origin'ı yanıt vermiyor; lütfen başka bir çıkış proxy'si seç."
-            failConnection(verificationEpoch, "EXIT_PROXY_HTTP_530", detail,
+            val code = nativeFailureCode!!
+            val detail = if (code == "EXIT_PROXY_AUTH_FAILED") {
+                "Çıkış proxy'si kimlik doğrulamasını reddetti (HTTP 404). Sunucu adresi, " +
+                    "parola/UUID ve abonelik güncelliğini kontrol et veya başka bir proxy seç."
+            } else {
+                "Çıkış proxy'si HTTP 530 döndürdü. Proxy sunucusu veya " +
+                    "Cloudflare origin'ı yanıt vermiyor; lütfen başka bir çıkış proxy'si seç."
+            }
+            failConnection(verificationEpoch, code, detail,
                 diagnostics.copy(failureDetail = detail))
             return
         }
-        if (!usingUot && diagnostics.failureCode == "UDP_PROBE_FAILED" &&
+        if (!usingUot && UdpOverTcpRetryPolicy.shouldRetry(diagnostics.failureCode) &&
             uotConfigPath.isNotBlank() && File(uotConfigPath).isFile) {
             retryWithUdpOverTcp(verificationEpoch, diagnostics)
         } else {
@@ -368,6 +386,8 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         nextEpoch()
         serviceReady = false
         verificationTask?.cancel(true)
+        startupTask?.cancel(true)
+        startupTask = null
         val old = server
         server = null
         tunDescriptor?.close(); tunDescriptor = null

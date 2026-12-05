@@ -309,12 +309,11 @@ object SubParser {
 
     // --- URI ayrıştırma --------------------------------------------------
 
+    /** Decode URI components, not HTML form fields: `+` is a literal plus in proxy links. */
     private fun unquote(s: String): String =
-        try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
-
-    /** RFC 3986 user-info is not form data: a literal `+` must stay `+`. */
-    private fun unquoteUserInfo(s: String): String =
         try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (_: Exception) { s }
+
+    private fun unquoteUserInfo(s: String): String = unquote(s)
 
     fun parseUri(line: String): ProxyEntry? {
         val text = line.trim()
