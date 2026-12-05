@@ -357,7 +357,10 @@ class FlareViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (proxy != null && !proxy.selectable) {
-            _ui.update { it.copy(message = "${proxy.scheme.uppercase()} çıkışı WARP'ın UDP trafiğini taşıyamaz veya desteklenmiyor; UDP-capable bir proxy seç") }
+            val reason = proxy.unsupportedReason.ifBlank {
+                "WARP'ın UDP trafiğini taşıyamaz; UDP-capable bir proxy seç"
+            }
+            _ui.update { it.copy(message = "${proxy.scheme.uppercase()} çıkışı kullanılamıyor: $reason") }
             return
         }
         viewModelScope.launch {

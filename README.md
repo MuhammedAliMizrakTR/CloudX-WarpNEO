@@ -7,7 +7,7 @@ yöntemleriyle kullanmak için yazılmış, **sıfır bağımlılıklı** (yaln�
 Python 3.9+ standart kütüphanesi) bir araç takımı. Komut satırı arayüzü ve
 tek dosyalık yerel web arayüzü içerir.
 
-> **Durum:** fonksiyonel / erken sürüm (0.1.17). 179 Python ve 42 Android birim testi geçiyor.
+> **Durum:** fonksiyonel / erken sürüm (0.1.18). 198 Python ve 60 Android birim testi geçiyor.
 > Lisans: GPL-2.0 (depodaki `LICENSE` ile aynı).
 
 **Android:** No-root, Material 3 Expressive arayüzlü WARP + ücretsiz proxy zinciri uygulaması için [`android/README.md`](android/README.md) dosyasına bakın. Android 7+ (API 24), Android 17/API 37 hedefi.
@@ -150,9 +150,11 @@ tam adından (`Germany`, `Netherlands`) okunur.
 desteklemez ve açıkça **sing-box kullanmanızı ister**.
 
 > ⚠️ **UDP şarttır.** WARP, WireGuard olduğu için UDP taşımayan bir proxy
-> üzerinden çalışmaz. `cloudx sub fetch --udp-only` yalnızca kesin UDP
-> taşıyıcıları (socks5 / ss / trojan / vless+vision / hysteria2 / tuic)
-> bırakır. Bir ülkede hiç UDP taşıyıcı yoksa bağlantı kurulamaz.
+> üzerinden çalışmaz. `cloudx sub fetch --udp-only` UDP taşıyabilenleri
+> (socks5 / ss / trojan / vless / vmess / hysteria2 / tuic) bırakır; VLESS ve
+> VMess'te UDP, sing-box tarafından TCP akışı içinde XUDP/packet-addr ile
+> taşınır. XHTTP/KCP transport'lu ve SSR düğümleri sing-box'ta yoktur ve
+> elenir. Bir ülkede hiç UDP taşıyıcı yoksa bağlantı kurulamaz.
 
 ### Yöntem B: SOCKS5 orta-vekil
 

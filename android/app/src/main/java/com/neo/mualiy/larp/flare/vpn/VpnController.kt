@@ -33,8 +33,12 @@ object VpnController {
             val file = File(context.cacheDir, "flare-config.json")
             file.writeText(SingBoxConfig.build(profile, proxy, probePort))
             val uotFile = File(context.cacheDir, "flare-config-uot.json")
+            // Alternatif UDP taşıma konfigürasyonu: SS/SOCKS'ta UDP-over-TCP,
+            // VLESS/VMess'te diğer packet_encoding. Trojan UDP'yi zaten TCP
+            // üzerinden taşır; Hysteria2/TUIC QUIC ile taşır, yedeği yok.
             val uotPath = if (proxy != null &&
-                proxy.scheme.lowercase() in setOf("ss", "socks5", "socks5h", "socks")) {
+                proxy.scheme.lowercase() in setOf(
+                    "ss", "socks5", "socks5h", "socks", "vless", "vmess")) {
                 uotFile.writeText(SingBoxConfig.build(profile, proxy, probePort, udpOverTcp = true))
                 uotFile.absolutePath
             } else {

@@ -152,7 +152,7 @@ object SubParser {
                 conn.connectTimeout = minOf(timeoutMs, 7_000)
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.13")
+                conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.18")
                 conn.setRequestProperty("Accept", "text/plain,application/octet-stream,*/*")
                 conn.setRequestProperty("Accept-Encoding", "gzip")
                 val code = conn.responseCode
@@ -337,7 +337,9 @@ object SubParser {
         }
         val params = query.split('&').mapNotNull {
             val p = it.split('=', limit = 2)
-            if (p.size == 2) unquote(p[0]) to unquote(p[1]) else null
+            // Anahtarlar küçük harfe indirilir; SingBoxConfig de harf duyarsız
+            // arar (kayıtlı eski girdiler karışık yazım taşıyabilir).
+            if (p.size == 2) unquote(p[0]).lowercase() to unquote(p[1]) else null
         }.toMap()
         // Eski Shadowsocks biçimi: ss://base64(method:password@host:port)#name
         if (scheme == "ss" && '@' !in rest) {
@@ -405,7 +407,9 @@ object SubParser {
             }
             "trojan" -> { password = unquoteUserInfo(userinfo); uuid = "" }
             "tuic" -> {
-                uuid = userinfo.substringBefore(':'); password = userinfo.substringAfter(':', "")
+                uuid = unquoteUserInfo(userinfo.substringBefore(':'))
+                password = if (':' in userinfo)
+                    unquoteUserInfo(userinfo.substringAfter(':')) else ""
             }
             "hysteria2", "hy2" -> { password = unquoteUserInfo(userinfo); uuid = "" }
             "hysteria" -> {
@@ -477,9 +481,9 @@ object SubParser {
         val blocks = mutableListOf<Map<String, String>>()
         val inline = Regex("^\\s*-\\s*\\{(.*)\\}\\s*$", RegexOption.MULTILINE)
         for (m in inline.findAll(body)) {
-            blocks += m.groupValues[1].split(',').mapNotNull {
+            blocks += splitFlowAware(m.groupValues[1]).mapNotNull {
                 val p = it.split(':', limit = 2)
-                if (p.size == 2) cleanYamlValue(p[0]) to cleanYamlValue(p[1]) else null
+                if (p.size == 2) cleanYamlValue(p[0]).lowercase() to cleanYamlValue(p[1]) else null
             }.toMap()
         }
         if (blocks.isEmpty()) {
@@ -515,24 +519,53 @@ object SubParser {
                 "sni" to (fields["servername"] ?: fields["sni"].orEmpty()),
             )
             fields["flow"]?.let { params["flow"] = it }
-            fields["alterId"]?.let { params["alter_id"] = it }
+            fields["alterid"]?.let { params["alter_id"] = it }
             fields["alter-id"]?.let { params["alter_id"] = it }
             fields["alpn"]?.let { params["alpn"] = it }
             fields["obfs"]?.let { params["obfs"] = it }
             fields["obfs-password"]?.let { params["obfs-password"] = it }
             fields["up-mbps"]?.let { params["up_mbps"] = it }
+            fields["up"]?.let { params["up_mbps"] = it }
             fields["down-mbps"]?.let { params["down_mbps"] = it }
+            fields["down"]?.let { params["down_mbps"] = it }
             fields["congestion-controller"]?.let { params["congestion_control"] = it }
             fields["fingerprint"]?.let { params["fingerprint"] = it }
             fields["client-fingerprint"]?.let { params["fingerprint"] = it }
+            fields["fp"]?.let { params["fingerprint"] = it }
             fields["public-key"]?.let { params["pbk"] = it }
             fields["short-id"]?.let { params["sid"] = it }
             fields["packet-encoding"]?.let { params["packet_encoding"] = it }
             fields["skip-cert-verify"]?.let { params["allow_insecure"] = it }
-            fields["reality-opts"]?.let { opts ->
-                Regex("public-key=(\\S+)").find(opts)?.groupValues?.get(1)?.let { params["pbk"] = it }
-                Regex("short-id=(\\S+)").find(opts)?.groupValues?.get(1)?.let { params["sid"] = it }
+            fields["insecure"]?.let { params["insecure"] = it }
+            fields["path"]?.let { params["path"] = it }
+            fields["host"]?.let { params["host"] = it }
+            fields["peer"]?.let { params["peer"] = it }
+            fields["ed"]?.let { params["ed"] = it }
+            fields["ports"]?.let { params["ports"] = it }
+            fields["udp-relay-mode"]?.let { params["udp_relay_mode"] = it }
+            fields["service-name"]?.let { params["service_name"] = it }
+            fields["grpc-service-name"]?.let { params["service_name"] = it }
+            fields["ws-opts"]?.let { raw ->
+                val nested = parseNestedFlow(raw)
+                nested["path"]?.let { params["path"] = it }
+                nested["host"]?.let { params["host"] = it }
             }
+            fields["grpc-opts"]?.let { raw ->
+                val nested = parseNestedFlow(raw)
+                (nested["grpc-service-name"] ?: nested["service-name"])
+                    ?.let { params["service_name"] = it }
+            }
+            fields["reality-opts"]?.let { raw ->
+                val nested = parseNestedFlow(raw)
+                nested["public-key"]?.let { params["pbk"] = it }
+                nested["short-id"]?.let { params["sid"] = it }
+                if (params["pbk"].isNullOrBlank()) {
+                    Regex("public-key\\s*[:=]\\s*([^,}]+)").find(raw)
+                        ?.groupValues?.get(1)?.trim()?.trim('"', '\'')
+                        ?.let { params["pbk"] = it }
+                }
+            }
+            clashPluginParam(fields)?.let { params["plugin"] = it }
             val e = ProxyEntry(
                 scheme = when (type) { "shadowsocks" -> "ss"; else -> type },
                 name = n, host = host, port = port,
@@ -551,7 +584,67 @@ object SubParser {
 
     private fun parseYamlField(line: String): Pair<String, String>? {
         val p = line.split(':', limit = 2)
-        return if (p.size == 2) cleanYamlValue(p[0]) to cleanYamlValue(p[1]) else null
+        return if (p.size == 2) cleanYamlValue(p[0]).lowercase() to cleanYamlValue(p[1]) else null
+    }
+
+    /** Virgül ayracını tırnak ve iç içe blokların dışında arayan bölme. */
+    private fun splitFlowAware(s: String): List<String> {
+        val parts = mutableListOf<String>()
+        val buf = StringBuilder()
+        var quote: Char? = null
+        var depth = 0
+        for (ch in s) {
+            if (quote != null) {
+                if (ch == quote) quote = null else buf.append(ch)
+            } else if (ch == '"' || ch == '\'') {
+                quote = ch
+            } else if (ch == '{') {
+                depth++; buf.append(ch)
+            } else if (ch == '}') {
+                if (depth > 0) depth--
+                buf.append(ch)
+            } else if (ch == ',' && depth == 0) {
+                parts += buf.toString(); buf.setLength(0)
+            } else {
+                buf.append(ch)
+            }
+        }
+        if (buf.isNotEmpty()) parts += buf.toString()
+        return parts
+    }
+
+    /** `{key: value, ...}` iç içe akış haritasını küçük harfli sözlüğe çevirir. */
+    private fun parseNestedFlow(value: String): Map<String, String> {
+        val inner = value.trim().removePrefix("{").removeSuffix("}")
+        return splitFlowAware(inner).mapNotNull {
+            val p = it.split(':', limit = 2)
+            if (p.size == 2) cleanYamlValue(p[0]).lowercase() to cleanYamlValue(p[1]) else null
+        }.toMap()
+    }
+
+    /** Clash plugin + plugin-opts alanlarından SIP003 plugin parametresi kurar. */
+    private fun clashPluginParam(fields: Map<String, String>): String? {
+        val plugin = fields["plugin"]?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+        val opts = fields["plugin-opts"]?.let { parseNestedFlow(it) }.orEmpty()
+        fun opt(key: String): String? = opts[key]?.takeIf { it.isNotBlank() }
+            ?: fields[key]?.takeIf { it.isNotBlank() }
+        return when (plugin) {
+            "obfs", "obfs-local" -> {
+                val parts = mutableListOf<String>()
+                opt("mode")?.let { parts += "obfs=$it" }
+                opt("host")?.let { parts += "obfs-host=$it" }
+                "obfs-local" + if (parts.isEmpty()) "" else ";" + parts.joinToString(";")
+            }
+            "v2ray-plugin" -> {
+                val parts = mutableListOf<String>()
+                opt("mode")?.let { parts += it }
+                if (opt("tls") in setOf("true", "1")) parts += "tls"
+                opt("host")?.let { parts += "host=$it" }
+                opt("path")?.let { parts += "path=$it" }
+                "v2ray-plugin" + if (parts.isEmpty()) "" else ";" + parts.joinToString(";")
+            }
+            else -> plugin
+        }
     }
 
     // --- canlılık + IP coğrafyası ----------------------------------------
@@ -618,6 +711,39 @@ object SubParser {
         return true
     }
 
+    /**
+     * QUIC (Hysteria2/TUIC/Hysteria) sunucuları yalnızca UDP dinler; TCP testi
+     * sağlıklı düğümleri "kapalı" işaretlerdi. Bağlı UDP soketiyle datagram
+     * gönderilir: ICMP port-unreachable gelirse port kapalıdır, yanıt
+     * gelmemesi (QUIC ham datagrama cevap vermez) tek başına ölü sayılmaz.
+     */
+    internal fun checkUdpPort(entry: ProxyEntry, timeoutMs: Int = 1_800): Boolean {
+        val ip = resolveHost(entry.host, minOf(timeoutMs, 1_200)) ?: return false
+        val socket = try {
+            java.net.DatagramSocket()
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            socket.soTimeout = minOf(timeoutMs, 400).coerceAtLeast(50)
+            socket.connect(java.net.InetSocketAddress(ip, entry.port))
+            val payload = ByteArray(64)
+            payload[0] = 0xC0.toByte()
+            socket.send(java.net.DatagramPacket(payload, payload.size))
+            try {
+                val buf = ByteArray(2048)
+                socket.receive(java.net.DatagramPacket(buf, buf.size))
+            } catch (_: java.net.SocketTimeoutException) {
+                // Yanıt yok ama ICMP de yok: port açık kabul edilir.
+            }
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            socket.close()
+        }
+    }
+
     suspend fun checkAlive(entry: ProxyEntry, timeoutMs: Int = 5_000): ProxyEntry =
         checkRaw(entry, timeoutMs)
 
@@ -627,7 +753,7 @@ object SubParser {
             conn.connectTimeout = minOf(timeoutMs, 3_000)
             conn.readTimeout = timeoutMs
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.13")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.18")
             conn.setRequestProperty("Accept", "application/json,text/plain,*/*")
             if (conn.responseCode !in 200..299) "" else
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -644,7 +770,7 @@ object SubParser {
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.13")
+            conn.setRequestProperty("User-Agent", "CloudX-Flare/0.1.18")
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }

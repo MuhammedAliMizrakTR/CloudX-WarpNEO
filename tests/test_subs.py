@@ -104,15 +104,29 @@ class TestClassifyUdp(unittest.TestCase):
             self.assertFalse(capable, scheme)
 
     def test_vless_flow_dependent(self):
+        # sing-box VLESS'ta UDP'yi varsayılan xudp ile taşır; vision akışı
+        # da XUDP'yi Mux komutu üzerinden gönderir. Akışsız düz VLESS de
+        # UDP taşır (eski testin tersi: düz VLESS eleniyordu).
         capable, _ = classify_udp("vless", {"flow": "xtls-rprx-vision"})
         self.assertTrue(capable)
         capable, _ = classify_udp("vless", {"flow": ""})
-        self.assertFalse(capable)
+        self.assertTrue(capable)
+        capable, _ = classify_udp("vless", {})
+        self.assertTrue(capable)
 
-    def test_vmess_uncertain(self):
-        capable, note = classify_udp("vmess", {"type": "ws"})
+    def test_vmess_udp_over_tcp(self):
+        # VMess UDP'si TCP akışında packet-addr/XUDP ile taşınır.
+        for net in ("ws", "tcp", "grpc"):
+            capable, _ = classify_udp("vmess", {"type": net})
+            self.assertTrue(capable, net)
+
+    def test_unsupported_transports(self):
+        for net in ("xhttp", "splithttp", "kcp"):
+            capable, note = classify_udp("vless", {"type": net})
+            self.assertFalse(capable, net)
+            self.assertIn(net, note)
+        capable, _ = classify_udp("ssr", {})
         self.assertFalse(capable)
-        self.assertIn("ws", note)
 
 
 class TestParseUri(unittest.TestCase):
@@ -239,20 +253,22 @@ class TestSelect(unittest.TestCase):
              TUIC_URI, GB_VMESS_URI]))
 
     def test_country_filter(self):
-        # DE adayi vmess (UDP yetenegi belirsiz) -> require_udp=False gerekir
         selected = select(self.entries, country="DE", require_udp=False)
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0].scheme, "vmess")
         self.assertEqual(selected[0].country, "DE")
 
     def test_country_filter_with_udp(self):
+        # VMess artik UDP-capable sayilir (sing-box packet-addr/XUDP).
         selected = select(self.entries, country="DE", require_udp=True)
-        self.assertEqual(selected, [])
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0].scheme, "vmess")
 
     def test_require_udp(self):
         selected = select(self.entries, require_udp=True)
         self.assertTrue(all(e.udp_capable() for e in selected))
-        self.assertLess(len(selected), len(self.entries))
+        # Fixture'daki 8 girdinin tamami (vmess/vless dahil) UDP tasir.
+        self.assertEqual(len(selected), len(self.entries))
 
     def test_limit(self):
         self.assertLessEqual(len(select(self.entries, limit=2)), 2)
@@ -301,6 +317,150 @@ class TestOutbounds(unittest.TestCase):
         self.assertEqual(outbound["type"], "tuic")
         self.assertEqual(outbound["congestion_control"], "bbr")
 
+    def test_reality_pbk_plus_preserved(self):
+        # parse_qsl '+'yi bosluga ceviriyordu; standart base64 pbk bozuluyordu.
+        uri = ("vless://uuid-plus@plus.example.net:443?security=reality"
+               "&pbk=bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY="
+               "&sid=ab12&type=tcp&sni=www.example.com#PLUS-01")
+        entry = parse_uri(uri)
+        self.assertEqual(entry.params["pbk"],
+                         "bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=")
+        outbound = singbox_outbound(entry)
+        self.assertEqual(outbound["tls"]["reality"]["public_key"],
+                         "bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=")
+
+    def test_singbox_vless_reality(self):
+        # REALITY alanlari (pbk/sid/fp) eskiden outbound'a hic yazilmiyor,
+        # duz TLS ile REALITY sunucusuna baglaniliyordu.
+        uri = ("vless://uuid-r@rl1.example.net:443?encryption=none"
+               "&security=reality&pbk=PUBLICKEY&sid=abcd1234&fp=chrome"
+               "&flow=xtls-rprx-vision&type=tcp&sni=www.example.com"
+               "#RL-01")
+        outbound = singbox_outbound(parse_uri(uri))
+        tls = outbound["tls"]
+        self.assertTrue(tls["enabled"])
+        self.assertEqual(tls["reality"]["public_key"], "PUBLICKEY")
+        self.assertEqual(tls["reality"]["short_id"], "abcd1234")
+        self.assertEqual(tls["utls"]["fingerprint"], "chrome")
+        self.assertEqual(outbound["packet_encoding"], "xudp")
+
+    def test_singbox_vless_grpc_service_name(self):
+        # gRPC servis adi 'serviceName' parametresiyle gelir, path ile degil.
+        uri = ("vless://uuid-g@gr1.example.net:443?security=tls"
+               "&type=grpc&serviceName=TunService&sni=gr1.example.net#GR-01")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertEqual(outbound["transport"]["type"], "grpc")
+        self.assertEqual(outbound["transport"]["service_name"], "TunService")
+
+    def test_singbox_vless_xhttp_unsupported(self):
+        uri = ("vless://uuid-x@xh1.example.net:443?security=tls"
+               "&type=xhttp&path=/xh&sni=xh1.example.net#XH-01")
+        self.assertIsNone(singbox_outbound(parse_uri(uri)))
+
+    def test_singbox_vless_packet_encoding_normalized(self):
+        uri = ("vless://uuid-p@pk1.example.net:443?security=tls&type=tcp"
+               "&packet_encoding=packet-addr&sni=pk1.example.net#PK-01")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertEqual(outbound["packet_encoding"], "packetaddr")
+
+    def test_singbox_trojan_reality_and_insecure(self):
+        uri = ("trojan://pw@tr9.example.net:443?security=reality"
+               "&pbk=PBK9&sid=99&insecure=1&sni=www.example.com#TR-09")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertTrue(outbound["tls"]["insecure"])
+        self.assertEqual(outbound["tls"]["reality"]["public_key"], "PBK9")
+        self.assertEqual(outbound["tls"]["reality"]["short_id"], "99")
+
+    def test_singbox_ss_plugin(self):
+        uri = ("ss://" + base64.b64encode(b"aes-256-gcm:pw").decode()
+               + "@pl1.example.net:8388"
+               "?plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example.net"
+               "%3Bpath%3D%2Fray#PL-01")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertEqual(outbound["plugin"], "v2ray-plugin")
+        self.assertEqual(outbound["plugin_opts"],
+                         "tls;host=cdn.example.net;path=/ray")
+
+    def test_singbox_ss_unknown_plugin_unsupported(self):
+        uri = ("ss://" + base64.b64encode(b"aes-256-gcm:pw").decode()
+               + "@pl2.example.net:8388?plugin=gost-plugin#PL-02")
+        self.assertIsNone(singbox_outbound(parse_uri(uri)))
+
+    def test_singbox_hysteria2_insecure_obfs_bandwidth(self):
+        uri = ("hysteria2://pw@hy9.example.net:443?insecure=1"
+               "&obfs=salamander&obfs-password=key&upmbps=100"
+               "&downmbps=250&sni=hy9.example.net#HY-09")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertTrue(outbound["tls"]["insecure"])
+        self.assertEqual(outbound["obfs"],
+                         {"type": "salamander", "password": "key"})
+        self.assertEqual(outbound["up_mbps"], 100)
+        self.assertEqual(outbound["down_mbps"], 250)
+
+    def test_singbox_tuic_relay_mode_and_insecure(self):
+        uri = ("tuic://uuid-t:pw@tu9.example.net:443?congestion_control=bbr"
+               "&udp_relay_mode=quic&allow_insecure=1&sni=tu9.example.net#TU-09")
+        outbound = singbox_outbound(parse_uri(uri))
+        self.assertEqual(outbound["udp_relay_mode"], "quic")
+        self.assertTrue(outbound["tls"]["insecure"])
+
+    def test_singbox_https_proxy_has_tls(self):
+        outbound = singbox_outbound(
+            parse_uri("https://user:pw@hp1.example.net:8443#HP-01"))
+        self.assertEqual(outbound["type"], "http")
+        self.assertTrue(outbound["tls"]["enabled"])
+
+    def test_singbox_vmess_alter_id(self):
+        entry = parse_uri(VMESS_URI)
+        self.assertEqual(singbox_outbound(entry)["alter_id"], 0)
+        entry.params["packet_encoding"] = "packet-addr"
+        self.assertEqual(singbox_outbound(entry)["packet_encoding"],
+                         "packetaddr")
+
+    def test_xray_stream_settings_ws_tls(self):
+        outbound = xray_outbound(parse_uri(VLESS_URI))
+        stream = outbound["streamSettings"]
+        self.assertEqual(stream["network"], "ws")
+        self.assertEqual(stream["security"], "tls")
+        self.assertEqual(stream["wsSettings"]["path"], "/ws")
+        self.assertEqual(stream["wsSettings"]["headers"]["Host"],
+                         "nl2.example.net")
+        self.assertEqual(stream["tlsSettings"]["serverName"],
+                         "nl2.example.net")
+
+    def test_xray_stream_settings_reality(self):
+        uri = ("trojan://pw@xr1.example.net:443?security=reality"
+               "&pbk=PBKX&sid=77&sni=www.example.com#XR-01")
+        stream = xray_outbound(parse_uri(uri))["streamSettings"]
+        self.assertEqual(stream["security"], "reality")
+        self.assertEqual(stream["realitySettings"]["publicKey"], "PBKX")
+        self.assertEqual(stream["realitySettings"]["shortId"], "77")
+
+    def test_xray_vmess(self):
+        outbound = xray_outbound(parse_uri(VMESS_URI))
+        self.assertEqual(outbound["protocol"], "vmess")
+        user = outbound["settings"]["vnext"][0]["users"][0]
+        self.assertEqual(user["alterId"], 0)
+        self.assertEqual(outbound["streamSettings"]["network"], "ws")
+
+    def test_clash_nested_opts(self):
+        body = ("proxies:\n"
+                "  - {name: \"NL-77 Nest\", type: vless, "
+                "server: nest.example.net, port: 443, uuid: u-77, "
+                "network: ws, tls: true, ws-opts: {path: /nest, "
+                "host: cdn.example.net}, reality-opts: "
+                "{public-key: PBKN, short-id: ab}, "
+                "client-fingerprint: chrome}\n")
+        entries = parse_subscription(body)
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry.params.get("path"), "/nest")
+        self.assertEqual(entry.params.get("host"), "cdn.example.net")
+        self.assertEqual(entry.params.get("pbk"), "PBKN")
+        self.assertEqual(entry.params.get("sid"), "ab")
+        outbound = singbox_outbound(entry)
+        self.assertEqual(outbound["transport"]["path"], "/nest")
+
     def test_singbox_ssr_unsupported(self):
         entry = parse_uri("ssr://" + base64.b64encode(
             b"host:8388:origin:aes-256-cfb:plain:cGFzcw==/?remarks=test"
@@ -328,6 +488,31 @@ class TestCheckAlive(unittest.TestCase):
         check_alive(entry, timeout=1.0)
         self.assertFalse(entry.alive)
         self.assertTrue(entry.error)
+
+    def test_quic_alive_silent_udp_port(self):
+        # QUIC sunucusu ham datagrama yanit vermez; ICMP de gelmez.
+        # UDP portu acik ama sessiz -> canli sayilmali (TCP testi bunu
+        # "kapali" isaretliyordu).
+        import socket as _socket
+        srv = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        srv.bind(("127.0.0.1", 0))
+        try:
+            port = srv.getsockname()[1]
+            entry = parse_uri("hysteria2://pw@127.0.0.1:%d#HY-01" % port)
+            check_alive(entry, timeout=2.0)
+            self.assertTrue(entry.alive)
+        finally:
+            srv.close()
+
+    def test_quic_dead_udp_port(self):
+        import socket as _socket
+        probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        entry = parse_uri("tuic://uuid-x:pw@127.0.0.1:%d#TU-01" % port)
+        check_alive(entry, timeout=2.0)
+        self.assertFalse(entry.alive)
 
 
 class TestSubStore(unittest.TestCase):
