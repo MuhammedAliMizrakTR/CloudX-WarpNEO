@@ -150,5 +150,19 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           gh release view "$RELEASE_TAG" >/dev/null
+          set +e
           gh release upload "$RELEASE_TAG" \
-            CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber
+            CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber \
+            > release-upload.txt 2>&1
+          upload_status=$?
+          cat release-upload.txt
+          if [ "$upload_status" -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          message = Path('release-upload.txt').read_text(errors='replace')
+          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          message = message.replace(':', '%3A').replace(',', '%2C')[:3000]
+          print(f'::error::release asset upload failed: {message}')
+          PY
+            exit "$upload_status"
+          fi
