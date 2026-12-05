@@ -30,7 +30,8 @@ class ProxyTcpTesterTest {
     fun rawTcpTestNeedsNoWarpProfile() = runBlocking {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val entry = ProxyEntry(scheme = "vless", name = "local",
-                host = "127.0.0.1", port = server.localPort)
+                host = "127.0.0.1", port = server.localPort,
+                uuid = "11111111-1111-1111-1111-111111111111")
 
             val healthy = ProxyTcpTester.test(listOf(entry), System.nanoTime() + 5_000_000_000L) { _, _, _ -> }
 
@@ -40,10 +41,30 @@ class ProxyTcpTesterTest {
     }
 
     @Test
+    fun quicEntryUsesUdpProbeNotTcp() = runBlocking {
+        // Hysteria2 sunucusu yalnızca UDP dinler; TCP portu kapalı olsaydı
+        // eski test bu sağlıklı düğümü eliyordu.
+        val udp = java.net.DatagramSocket(0)
+        try {
+            val entry = ProxyEntry(scheme = "hysteria2", name = "hy2",
+                host = "127.0.0.1", port = udp.localPort, password = "pw")
+
+            val healthy = ProxyTcpTester.test(listOf(entry),
+                System.nanoTime() + 5_000_000_000L) { _, _, _ -> }
+
+            assertEquals(1, healthy)
+            assertEquals(ProxyHealth.HEALTHY, entry.health)
+        } finally {
+            udp.close()
+        }
+    }
+
+    @Test
     fun expiredDeadlineCompletesWithoutNetwork() = runBlocking {
         val entries = (1..100).map { index ->
             ProxyEntry(scheme = "vless", name = "expired-$index",
-                host = "192.0.2.$index", port = 443)
+                host = "192.0.2.$index", port = 443,
+                uuid = "11111111-1111-1111-1111-111111111111")
         }
         val progress = mutableListOf<Int>()
 

@@ -129,24 +129,48 @@ def _clean_display(text: str) -> str:
     return _EMOJI_RE.sub("", text or "").strip()
 
 
+# sing-box'un taşımadığı V2Ray transport'ları. Bunlarla gelen düğüm
+# (çoğunlukla Xray'e özgü XHTTP) sing-box zincirinde hiç çalışmaz;
+# "UDP yok" diye elemek yerine açıkça desteklenmiyor olarak işaretlenir.
+UNSUPPORTED_TRANSPORTS = {"xhttp", "splithttp", "kcp"}
+
+
+def transport_of(params: Optional[Dict[str, str]]) -> str:
+    """URI/Clash parametrelerinden transport adını normalize et."""
+    params = params or {}
+    net = (params.get("type") or params.get("network") or params.get("net")
+           or "tcp").lower()
+    return {"websocket": "ws", "h2": "http", "httpupgrade": "httpupgrade",
+            "http-upgrade": "httpupgrade"}.get(net, net)
+
+
 def classify_udp(scheme: str, params: Optional[Dict[str, str]] = None):
-    """Proxy'nin WARP zincirinde UDP taşıyıp taşıyamayacağını belirle."""
+    """Proxy'nin WARP zincirinde UDP taşıyıp taşıyamayacağını belirle.
+
+    sing-box davranışına göre:
+    * VLESS: UDP varsayılan `packet_encoding=xudp` ile TCP akışı içinde
+      taşınır (vision akışında da XUDP, Mux komutu üzerinden gider).
+    * VMess: UDP, protokolün packet-addr/XUDP kodlamasıyla TCP akışında
+      taşınır; sunucuda ayrı bir UDP dinleyicisi gerekmez.
+    * Trojan: UDP associate aynı TCP bağlantısı üzerinden gider.
+    * SS/SOCKS5: sunucuda UDP relay (SS UDP / SOCKS UDP ASSOCIATE) gerekir;
+      UDP-over-TCP yedeği ayrıca denenir.
+    * Hysteria2/TUIC/Hysteria: QUIC akışı UDP'yi doğal olarak taşır.
+    * HTTP(S) CONNECT: UDP taşımaz.
+    * SSR: sing-box'ta yoktur.
+    """
     scheme = (scheme or "").lower()
     params = params or {}
     if scheme in UDP_NO:
         return False, "HTTP CONNECT UDP tasimaz"
-    if scheme in UDP_YES:
-        return True, "UDP destekler"
-    if scheme == "vless":
-        flow = (params.get("flow") or "").lower()
-        if "vision" in flow or "xudp" in flow:
-            return True, "VLESS %s -> UDP var" % flow
-        return False, "VLESS akis UDP gerektirir (xtls-rprx-vision)"
-    if scheme == "vmess":
-        net = (params.get("type") or params.get("net") or "tcp").lower()
-        if net in ("grpc", "ws"):
-            return False, "VMess %s UDP tasiyamayabilir" % net
-        return False, "VMess UDP destegi istemciye bagli"
+    if scheme == "ssr":
+        return False, "SSR sing-box tarafindan desteklenmez"
+    if scheme in ("vless", "vmess", "trojan"):
+        net = transport_of(params)
+        if net in UNSUPPORTED_TRANSPORTS:
+            return False, "transport %s sing-box'ta yok" % net
+    if scheme in UDP_YES or scheme in ("vless", "vmess"):
+        return True, "UDP destekler (sing-box packet/XUDP/QUIC)"
     return False, "bilinmeyen tur"
 
 
@@ -332,6 +356,8 @@ def _parse_vmess(payload: str, source: str, raw: str) -> Optional[SubProxy]:
     }
     if data.get("alpn"):
         params["alpn"] = str(data["alpn"])
+    if data.get("fp"):
+        params["fingerprint"] = str(data["fp"])
     entry = SubProxy(
         scheme="vmess", name=str(data.get("ps") or ""), host=host, port=port,
         uuid=str(data.get("id") or ""), method=str(data.get("scy") or "auto"),
@@ -380,8 +406,14 @@ def _split_host_port(text: str) -> Tuple[str, int]:
 
 def _parse_query(query: str) -> Dict[str, str]:
     out: Dict[str, str] = {}
-    for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
-        out[key.lower()] = _unquote(value)
+    # parse_qsl '+' karakterini bosluga cevirir; oysa URI query'sinde '+'
+    # literaldir (orn. standart base64 REALITY public key'i '+...' icerir).
+    # Anahtar/deger ayri ayri unquote edilir.
+    for chunk in query.split("&"):
+        if not chunk:
+            continue
+        key, sep, value = chunk.partition("=")
+        out[_unquote(key).lower()] = _unquote(value) if sep else ""
     return out
 
 
@@ -531,10 +563,16 @@ def _parse_clash_yaml(text: str, source: str = "") -> List[SubProxy]:
 
 
 def _parse_flow_mapping(text: str) -> Dict[str, str]:
-    """`key: value, key: value` satırını sözlüğe çevir (tırnaklı değerlerle)."""
+    """`key: value, key: value` satırını sözlüğe çevir (tırnaklı değerlerle).
+
+    İç içe ``{...}`` blokları (``ws-opts: {...}``, ``reality-opts: {...}``,
+    ``plugin-opts: {...}``) tek değer olarak korunur; virgülleri üst seviye
+    alan ayracı sayılmaz.
+    """
     out: Dict[str, str] = {}
     buffer = ""
     quote = None
+    depth = 0
     for char in text:
         if quote:
             if char == quote:
@@ -545,7 +583,15 @@ def _parse_flow_mapping(text: str) -> Dict[str, str]:
         if char in "\"'":
             quote = char
             continue
-        if char == ",":
+        if char == "{":
+            depth += 1
+            buffer += char
+            continue
+        if char == "}":
+            depth = max(0, depth - 1)
+            buffer += char
+            continue
+        if char == "," and depth == 0:
             _add_field(out, buffer)
             buffer = ""
             continue
@@ -584,12 +630,71 @@ def _clash_entry(fields: Dict[str, str], source: str) -> Optional[SubProxy]:
     for key in ("network", "type", "security", "sni", "servername", "host",
                 "path", "flow", "alpn", "fingerprint", "plugin", "obfs",
                 "obfs-password", "congestion-controller",
-                "congestion_control", "udp-relay", "header-type"):
+                "congestion_control", "udp-relay", "header-type", "pbk",
+                "sid", "fp", "insecure", "allow_insecure", "packet-encoding",
+                "packet_encoding", "udp_relay_mode", "up", "down",
+                "up_mbps", "down_mbps", "ports", "peer"):
         if key in fields:
             params[key] = fields[key]
-    params.setdefault("type", fields.get("network", "tcp"))
+    # NOT: fields["type"] proxy semasidir; params["type"] transport'tur.
+    # Eskiden whitelist "type"i kopyaladigi icin Clash WS/gRPC dugumlerinde
+    # transport hic uygulanmiyor, duz TCP deneniyordu.
+    params["type"] = fields.get("network", "tcp")
     if fields.get("client-fingerprint"):
         params["fingerprint"] = fields["client-fingerprint"]
+    if fields.get("fp"):
+        params.setdefault("fp", fields["fp"])
+    if fields.get("public-key"):
+        params.setdefault("pbk", fields["public-key"])
+    if fields.get("short-id"):
+        params.setdefault("sid", fields["short-id"])
+    if fields.get("alterid"):
+        params.setdefault("alter_id", fields["alterid"])
+    if fields.get("skip-cert-verify") in ("true", "1"):
+        params["allow_insecure"] = "1"
+    # İç içe opts blokları: ws-opts / grpc-opts / reality-opts / plugin-opts.
+    def _nested(key: str) -> Dict[str, str]:
+        raw = (fields.get(key) or "").strip()
+        if raw.startswith("{") and raw.endswith("}"):
+            return _parse_flow_mapping(raw[1:-1])
+        return {}
+
+    ws_opts = _nested("ws-opts")
+    if ws_opts.get("path"):
+        params.setdefault("path", ws_opts["path"])
+    if ws_opts.get("host"):
+        params.setdefault("host", ws_opts["host"])
+    grpc_opts = _nested("grpc-opts")
+    if grpc_opts.get("grpc-service-name"):
+        params["service_name"] = grpc_opts["grpc-service-name"]
+    elif grpc_opts.get("service-name"):
+        params["service_name"] = grpc_opts["service-name"]
+    reality_opts = _nested("reality-opts")
+    if reality_opts.get("public-key"):
+        params["pbk"] = reality_opts["public-key"]
+    if reality_opts.get("short-id"):
+        params["sid"] = reality_opts["short-id"]
+    plugin_name = (fields.get("plugin") or "").lower()
+    if plugin_name:
+        plugin_opts = _nested("plugin-opts")
+        if plugin_name in ("obfs", "obfs-local"):
+            opts = []
+            if plugin_opts.get("mode"):
+                opts.append("obfs=%s" % plugin_opts["mode"])
+            if plugin_opts.get("host"):
+                opts.append("obfs-host=%s" % plugin_opts["host"])
+            params["plugin"] = "obfs-local" + (";" + ";".join(opts) if opts else "")
+        elif plugin_name == "v2ray-plugin":
+            parts = []
+            if plugin_opts.get("mode"):
+                parts.append(plugin_opts["mode"])
+            if plugin_opts.get("tls") in ("true", "1"):
+                parts.append("tls")
+            if plugin_opts.get("host"):
+                parts.append("host=%s" % plugin_opts["host"])
+            if plugin_opts.get("path"):
+                parts.append("path=%s" % plugin_opts["path"])
+            params["plugin"] = "v2ray-plugin" + (";" + ";".join(parts) if parts else "")
     entry = SubProxy(
         scheme=scheme, name=fields.get("name", ""), host=host, port=port,
         uuid=fields.get("uuid", "") or fields.get("password", ""),
@@ -604,9 +709,32 @@ def _clash_entry(fields: Dict[str, str], source: str) -> Optional[SubProxy]:
 # Canlılık kontrolü
 # --------------------------------------------------------------------------
 
+# QUIC tabanlı şemalar: sunucu UDP dinler, TCP portu kapalı olabilir.
+# Bunlara TCP testi yapmak sağlıklı düğümleri "ölü" işaretler.
+QUIC_SCHEMES = {"hysteria2", "hy2", "hysteria", "tuic"}
+
+
 def check_alive(entry: SubProxy, timeout: float = 5.0) -> SubProxy:
-    """TCP bağlantı (+ TLS ise el sıkışma) ile canlı mı kontrol et."""
+    """Protokole uygun canlılık kontrolü yap.
+
+    TCP şemalarında (vless/vmess/trojan/ss/socks/http) TCP bağlantısı denenir.
+    QUIC şemalarında (hysteria2/tuic/hysteria) UDP datagramı gönderilir:
+    bağlı sokette ICMP "port unreachable" gelirse port kapalıdır; yanıt
+    gelmemesi tek başına ölü sayılmaz (QUIC sunucusu ham datagrama yanıt
+    vermez) ama gönderim başarılıysa düğüm canlı kabul edilir.
+    """
     started = time.perf_counter()
+    entry.error = ""
+    if entry.scheme.lower() in QUIC_SCHEMES:
+        entry.alive = _check_alive_udp(entry, timeout)
+    else:
+        entry.alive = _check_alive_tcp(entry, timeout)
+    entry.rtt_ms = (round((time.perf_counter() - started) * 1000.0, 2)
+                    if entry.alive else 0.0)
+    return entry
+
+
+def _check_alive_tcp(entry: SubProxy, timeout: float) -> bool:
     sock = None
     try:
         infos = socket.getaddrinfo(entry.host, entry.port,
@@ -615,28 +743,48 @@ def check_alive(entry: SubProxy, timeout: float = 5.0) -> SubProxy:
         sock = socket.socket(family, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         sock.connect(sockaddr)
-        sni = entry.params.get("sni") or entry.params.get("servername") \
-            or entry.params.get("host") or entry.host
-        security = (entry.params.get("security") or "").lower()
-        if security in ("tls", "reality", "xtls") or entry.scheme in (
-                "trojan", "hysteria2", "hy2", "tuic"):
-            try:
-                ssl.create_default_context().wrap_socket(
-                    sock, server_hostname=sni)
-            except Exception:
-                pass  # TLS hatasi olabilir; TCP acikligi yeterli bilgi
-        entry.alive = True
-        entry.rtt_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        return True
     except Exception as exc:
-        entry.alive = False
         entry.error = str(exc)[:80]
+        return False
     finally:
         if sock is not None:
             try:
                 sock.close()
             except Exception:
                 pass
-    return entry
+
+
+def _check_alive_udp(entry: SubProxy, timeout: float) -> bool:
+    sock = None
+    try:
+        infos = socket.getaddrinfo(entry.host, entry.port,
+                                   proto=socket.IPPROTO_UDP)
+        family, sockaddr = infos[0][0], infos[0][4]
+        sock = socket.socket(family, socket.SOCK_DGRAM)
+        sock.settimeout(timeout)
+        sock.connect(sockaddr)
+        # QUIC Initial'a benzer ilk baytı 0xC0 olan bir datagram gönder;
+        # içerik önemli değil, amaç ICMP port-unreachable'ı tetiklemek.
+        sock.send(b"\xc0" + b"\x00" * 63)
+        try:
+            sock.settimeout(min(timeout, 0.35))
+            sock.recv(2048)
+        except (socket.timeout, TimeoutError):
+            pass  # yanıt yok: QUIC sunucusu ham datagrama cevap vermez
+        return True
+    except ConnectionRefusedError as exc:
+        entry.error = ("UDP portu kapalı: %s" % exc)[:80]
+        return False
+    except Exception as exc:
+        entry.error = str(exc)[:80]
+        return False
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 def filter_alive(entries: Sequence[SubProxy], timeout: float = 5.0,
@@ -677,17 +825,107 @@ def geo_ip(ip: str, timeout: float = 5.0) -> str:
 # sing-box outbound üretimi
 # --------------------------------------------------------------------------
 
+def _param(entry: SubProxy, *keys: str) -> Optional[str]:
+    """Parametreyi büyük/küçük harf duyarsız anahtarla bul.
+
+    Abonelikler aynı ayarı farklı yazımla verebilir: ``fp``/``fingerprint``,
+    ``pbk``/``publicKey``, ``allowInsecure``/``insecure``... URI ayrıştırıcı
+    anahtarları küçük harfe çevirir ama Clash/kayıtlı girdiler karışık
+    yazım taşıyabilir; bu yardımcı hepsini kabul eder.
+    """
+    lowered = {str(k).lower(): v for k, v in (entry.params or {}).items()}
+    for key in keys:
+        value = lowered.get(key.lower())
+        if value is not None:
+            return value
+    return None
+
+
+def _truthy(value: Optional[str]) -> bool:
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _entry_sni(entry: SubProxy) -> str:
+    return (_param(entry, "sni", "servername", "server_name", "peer")
+            or _param(entry, "host") or entry.host)
+
+
+def _packet_encoding(entry: SubProxy, default: Optional[str] = "xudp") -> Optional[str]:
+    raw = _param(entry, "packet_encoding", "packetencoding", "packet-encoding")
+    if raw is None:
+        return default
+    value = raw.strip().lower().replace("-", "").replace("_", "")
+    if value in ("xudp", "packetaddr"):
+        return value
+    if value in ("", "none", "disabled"):
+        return None
+    return default
+
+
+def _singbox_tls(entry: SubProxy, enabled: bool) -> dict:
+    """sing-box TLS bloğu: SNI, insecure, ALPN, uTLS ve REALITY dahil."""
+    security = (_param(entry, "security") or "").lower()
+    sni = _entry_sni(entry)
+    tls: Dict[str, object] = {"enabled": enabled, "server_name": sni}
+    if any(_truthy(_param(entry, key)) for key in
+           ("insecure", "allow_insecure", "allowinsecure")):
+        # Bedava hy2/tuic/vless düğümlerinin çoğu self-signed sertifika
+        # kullanır ve bunu URI'de ``insecure=1`` ile belirtir.
+        tls["insecure"] = True
+    alpn_raw = _param(entry, "alpn")
+    if alpn_raw:
+        alpn = [part.strip() for part in re.split(r"[,;|]", alpn_raw)
+                if part.strip()]
+        if alpn:
+            tls["alpn"] = alpn
+    public_key = _param(entry, "pbk", "publickey", "public_key")
+    fingerprint = _param(entry, "fingerprint", "fp")
+    if security == "reality" and not fingerprint:
+        fingerprint = "chrome"  # REALITY, uTLS olmadan başlatılamaz
+    if fingerprint:
+        tls["utls"] = {"enabled": True, "fingerprint": fingerprint}
+    if security == "reality" and public_key:
+        reality: Dict[str, object] = {"enabled": True,
+                                      "public_key": public_key}
+        short_id = _param(entry, "sid", "shortid", "short_id")
+        if short_id is not None:
+            reality["short_id"] = short_id
+        tls["reality"] = reality
+    return tls
+
+
+def _ss_plugin(entry: SubProxy) -> Optional[Tuple[str, str]]:
+    """SS ``plugin`` parametresini sing-box (name, opts) çiftine çevir."""
+    raw = _param(entry, "plugin")
+    if not raw:
+        return None
+    name, sep, opts = raw.partition(";")
+    name = name.strip().lower()
+    aliases = {"obfs": "obfs-local", "obfs-local": "obfs-local",
+               "v2ray-plugin": "v2ray-plugin"}
+    if name not in aliases:
+        return None  # sing-box yalnızca bu ikisini dahili destekler
+    return aliases[name], (opts if sep else "")
+
+
+def _int_param(entry: SubProxy, *keys: str) -> Optional[int]:
+    raw = _param(entry, *keys)
+    if raw is None:
+        return None
+    try:
+        return int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
 def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
     """SubProxy'yi sing-box outbound nesnesine çevir."""
     scheme = entry.scheme.lower()
-    tls = (entry.params.get("security") or "").lower() in ("tls", "xtls",
-                                                           "reality")
-    sni = entry.params.get("sni") or entry.params.get("servername") \
-        or entry.params.get("host") or entry.host
-    net = (entry.params.get("type") or entry.params.get("network")
-           or "tcp").lower()
-    ws_path = entry.params.get("path") or "/"
-    ws_host = entry.params.get("host") or sni
+    security = (_param(entry, "security") or "").lower()
+    sni = _entry_sni(entry)
+    net = transport_of(entry.params)
+    tls_on = security in ("tls", "xtls", "reality") or bool(
+        _param(entry, "pbk", "publickey", "public_key"))
 
     outbound_type = {
         "socks5": "socks", "socks5h": "socks", "socks": "socks",
@@ -705,36 +943,45 @@ def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
         base["udp_over_tcp"] = False
         return base
 
-    if scheme in ("ss",):
+    if scheme == "ss":
         if not entry.method or not entry.password:
             return None
         base["method"] = entry.method
         base["password"] = entry.password
+        plugin = _ss_plugin(entry)
+        if _param(entry, "plugin") and plugin is None:
+            return None  # bilinmeyen SIP003 plugin'i sing-box çalıştıramaz
+        if plugin:
+            base["plugin"], base["plugin_opts"] = plugin
         return base
 
     if scheme == "ssr":
         return None  # SSR sing-box'ta yok
 
+    if scheme in ("vless", "vmess", "trojan"):
+        if net in UNSUPPORTED_TRANSPORTS:
+            return None  # XHTTP/KCP sing-box'ta yok; düz TCP'ye düşmek yanıltır
+        if not _apply_transport(base, entry, sni):
+            return None
+
     if scheme == "trojan":
         if not entry.password:
             return None
         base["password"] = entry.password
-        base["tls"] = {"enabled": True, "server_name": sni}
-        _apply_transport(base, net, ws_host, ws_path, entry)
+        base["tls"] = _singbox_tls(entry, security not in ("none", "off"))
         return base
 
     if scheme == "vless":
         if not entry.uuid:
             return None
         base["uuid"] = entry.uuid
-        flow = entry.params.get("flow") or ""
+        flow = _param(entry, "flow") or ""
         if flow:
             base["flow"] = flow
-        base["tls"] = {"enabled": tls, "server_name": sni}
-        if entry.params.get("fingerprint"):
-            base["tls"]["utls"] = {"enabled": True,
-                                   "fingerprint": entry.params["fingerprint"]}
-        _apply_transport(base, net, ws_host, ws_path, entry)
+        encoding = _packet_encoding(entry)
+        if encoding:
+            base["packet_encoding"] = encoding
+        base["tls"] = _singbox_tls(entry, tls_on)
         return base
 
     if scheme == "vmess":
@@ -742,18 +989,55 @@ def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
             return None
         base["uuid"] = entry.uuid
         base["security"] = entry.method or "auto"
-        base["tls"] = {"enabled": tls, "server_name": sni}
-        _apply_transport(base, net, ws_host, ws_path, entry)
+        alter_id = _int_param(entry, "aid", "alter_id", "alterid")
+        if alter_id is not None:
+            base["alter_id"] = alter_id
+        encoding = _packet_encoding(entry, default=None)
+        if encoding:
+            base["packet_encoding"] = encoding
+        base["tls"] = _singbox_tls(entry, tls_on)
         return base
 
-    if scheme in ("hysteria2", "hy2", "hysteria"):
+    if scheme in ("hysteria2", "hy2"):
         if not entry.password:
             return None
         base["password"] = entry.password
-        base["tls"] = {"enabled": True, "server_name": sni}
-        if entry.params.get("obfs") and entry.params.get("obfs-password"):
-            base["obfs"] = {"type": entry.params["obfs"],
-                            "password": entry.params["obfs-password"]}
+        base["tls"] = _singbox_tls(entry, security not in ("none", "off"))
+        obfs_type = _param(entry, "obfs")
+        obfs_password = _param(entry, "obfs-password", "obfs_password")
+        if obfs_password and not obfs_type:
+            obfs_type = "salamander"
+        if obfs_type:
+            obfs: Dict[str, object] = {"type": obfs_type}
+            if obfs_password:
+                obfs["password"] = obfs_password
+            base["obfs"] = obfs
+        up = _int_param(entry, "up_mbps", "upmbps", "up")
+        down = _int_param(entry, "down_mbps", "downmbps", "down")
+        if up:
+            base["up_mbps"] = up
+        if down:
+            base["down_mbps"] = down
+        ports = _param(entry, "ports", "mport")
+        if ports:
+            base["server_ports"] = [p.strip() for p in ports.split(",")
+                                    if p.strip()]
+        return base
+
+    if scheme == "hysteria":
+        if not entry.password:
+            return None
+        base["auth_str"] = entry.password
+        obfs_value = _param(entry, "obfs")
+        if obfs_value:
+            base["obfs"] = obfs_value
+        up = _int_param(entry, "up_mbps", "upmbps", "up")
+        down = _int_param(entry, "down_mbps", "downmbps", "down")
+        if up:
+            base["up_mbps"] = up
+        if down:
+            base["down_mbps"] = down
+        base["tls"] = _singbox_tls(entry, security not in ("none", "off"))
         return base
 
     if scheme == "tuic":
@@ -761,11 +1045,15 @@ def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
             return None
         base["uuid"] = entry.uuid
         base["password"] = entry.password
-        base["tls"] = {"enabled": True, "server_name": sni}
-        congestion = entry.params.get("congestion-control") \
-            or entry.params.get("congestion_control")
+        base["tls"] = _singbox_tls(entry, security not in ("none", "off"))
+        congestion = _param(entry, "congestion_control",
+                            "congestion-controller", "congestioncontrol")
         if congestion:
             base["congestion_control"] = congestion
+        relay_mode = (_param(entry, "udp_relay_mode", "udp-relay-mode")
+                      or "").lower()
+        if relay_mode in ("native", "quic"):
+            base["udp_relay_mode"] = relay_mode
         return base
 
     if scheme in ("http", "https"):
@@ -774,53 +1062,179 @@ def singbox_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
             base["username"] = entry.uuid
         if entry.password:
             base["password"] = entry.password
+        if scheme == "https":
+            base["tls"] = _singbox_tls(entry, True)
         return base
 
     return None
 
 
-def _apply_transport(base: dict, net: str, host: str, path: str,
-                     entry: SubProxy) -> None:
-    if net in ("ws", "websocket"):
-        headers = {}
-        if host:
-            headers["Host"] = host
-        base["transport"] = {"type": "ws", "path": path, "headers": headers}
+def _apply_transport(base: dict, entry: SubProxy, sni: str) -> bool:
+    """V2Ray transport'unu uygula; desteklenmeyen transport'ta False dön."""
+    net = transport_of(entry.params)
+    host = _param(entry, "host") or sni
+    path = _param(entry, "path") or "/"
+    if net in UNSUPPORTED_TRANSPORTS:
+        return False
+    if net == "ws":
+        transport: Dict[str, object] = {
+            "type": "ws", "path": path,
+            "headers": {"Host": host} if host else {}}
+        early = _int_param(entry, "ed", "max_early_data")
+        if early:
+            transport["max_early_data"] = early
+            transport["early_data_header_name"] = "Sec-WebSocket-Protocol"
+        base["transport"] = transport
     elif net == "grpc":
-        service = path.lstrip("/") or ""
+        service = (_param(entry, "servicename", "service_name",
+                          "service-name") or path).lstrip("/")
         base["transport"] = {"type": "grpc", "service_name": service}
-    elif net in ("h2", "http"):
-        base["transport"] = {"type": "http", "host": [host] if host else [],
-                             "path": path}
-    # tcp/h2/quic icin ek ayar gerekmez
+    elif net == "httpupgrade":
+        base["transport"] = {
+            "type": "httpupgrade", "host": host, "path": path,
+            "headers": {"Host": host} if host else {}}
+    elif net == "http":
+        base["transport"] = {"type": "http",
+                             "host": [host] if host else [], "path": path}
+    elif net == "quic":
+        base["transport"] = {"type": "quic"}
+    # tcp için ek ayar gerekmez
+    return True
+
+
+def _xray_stream(entry: SubProxy) -> Optional[dict]:
+    """Xray streamSettings bloğu (network + TLS/REALITY + transport)."""
+    scheme = entry.scheme.lower()
+    security = (_param(entry, "security") or "").lower()
+    sni = _entry_sni(entry)
+    net = transport_of(entry.params)
+    network = {"ws": "ws", "grpc": "grpc", "http": "http",
+               "httpupgrade": "httpupgrade", "quic": "quic",
+               "xhttp": "xhttp", "splithttp": "xhttp"}.get(net, "tcp")
+    if security == "reality":
+        xray_security = "reality"
+    elif scheme in ("trojan", "https"):
+        xray_security = "tls" if security != "none" else "none"
+    elif security in ("tls", "xtls"):
+        xray_security = "tls"
+    else:
+        xray_security = "none"
+    if network == "tcp" and xray_security == "none":
+        return None
+    stream: Dict[str, object] = {"network": network, "security": xray_security}
+    host = _param(entry, "host") or sni
+    path = _param(entry, "path") or "/"
+    if network == "ws":
+        stream["wsSettings"] = {"path": path,
+                                "headers": {"Host": host} if host else {}}
+    elif network == "grpc":
+        service = (_param(entry, "servicename", "service_name",
+                          "service-name") or path).lstrip("/")
+        stream["grpcSettings"] = {
+            "serviceName": service,
+            "multiMode": (_param(entry, "mode") or "").lower() == "multi"}
+    elif network == "http":
+        stream["httpSettings"] = {"host": [host] if host else [],
+                                  "path": path}
+    elif network == "httpupgrade":
+        stream["httpupgradeSettings"] = {"path": path,
+                                         "host": host or ""}
+    elif network == "xhttp":
+        settings: Dict[str, object] = {"path": path}
+        if host:
+            settings["host"] = host
+        mode = _param(entry, "mode")
+        if mode:
+            settings["mode"] = mode
+        stream["xhttpSettings"] = settings
+    if xray_security == "tls":
+        tls_settings: Dict[str, object] = {}
+        if sni:
+            tls_settings["serverName"] = sni
+        fingerprint = _param(entry, "fingerprint", "fp")
+        if fingerprint:
+            tls_settings["fingerprint"] = fingerprint
+        alpn_raw = _param(entry, "alpn")
+        if alpn_raw:
+            tls_settings["alpn"] = [p.strip() for p in
+                                    re.split(r"[,;|]", alpn_raw) if p.strip()]
+        if any(_truthy(_param(entry, key)) for key in
+               ("insecure", "allow_insecure", "allowinsecure")):
+            tls_settings["allowInsecure"] = True
+        stream["tlsSettings"] = tls_settings
+    elif xray_security == "reality":
+        reality: Dict[str, object] = {}
+        public_key = _param(entry, "pbk", "publickey", "public_key")
+        if public_key:
+            reality["publicKey"] = public_key
+        short_id = _param(entry, "sid", "shortid", "short_id")
+        if short_id is not None:
+            reality["shortId"] = short_id
+        spider_x = _param(entry, "spx")
+        if spider_x:
+            reality["spiderX"] = spider_x
+        fingerprint = _param(entry, "fingerprint", "fp") or "chrome"
+        reality.setdefault("fingerprint", fingerprint)
+        stream["realitySettings"] = reality
+    return stream
 
 
 def xray_outbound(entry: SubProxy, tag: str = "sub-proxy") -> Optional[dict]:
     """SubProxy'yi Xray outbound nesnesine çevir (desteklenen türler için)."""
     scheme = entry.scheme.lower()
+    stream = _xray_stream(entry) if scheme in (
+        "vless", "vmess", "trojan", "http", "https") else None
+
+    def wrap(protocol: str, settings: dict) -> dict:
+        out: Dict[str, object] = {"tag": tag, "protocol": protocol,
+                                  "settings": settings}
+        if stream is not None:
+            out["streamSettings"] = stream
+        return out
+
     if scheme in ("socks5", "socks5h", "socks"):
         servers = [{"address": entry.host, "port": entry.port}]
         if entry.uuid:
             servers[0]["users"] = [{"user": entry.uuid,
                                     "pass": entry.password}]
-        return {"tag": tag, "protocol": "socks", "settings": {"servers": servers}}
+        return {"tag": tag, "protocol": "socks",
+                "settings": {"servers": servers}}
     if scheme == "ss":
+        if _param(entry, "plugin"):
+            return None  # Xray outbound SIP003 plugin çalıştırmaz
         return {"tag": tag, "protocol": "shadowsocks",
                 "settings": {"servers": [{
                     "address": entry.host, "port": entry.port,
                     "method": entry.method, "password": entry.password}]}}
     if scheme == "trojan":
-        return {"tag": tag, "protocol": "trojan",
-                "settings": {"servers": [{
-                    "address": entry.host, "port": entry.port,
-                    "password": entry.password}]}}
+        if not entry.password:
+            return None
+        return wrap("trojan", {"servers": [{
+            "address": entry.host, "port": entry.port,
+            "password": entry.password}]})
     if scheme == "vless":
-        return {"tag": tag, "protocol": "vless",
-                "settings": {"vnext": [{
-                    "address": entry.host, "port": entry.port,
-                    "users": [{"id": entry.uuid,
-                               "encryption": "none",
-                               "flow": entry.params.get("flow") or ""}]}]}}
+        if not entry.uuid:
+            return None
+        return wrap("vless", {"vnext": [{
+            "address": entry.host, "port": entry.port,
+            "users": [{"id": entry.uuid,
+                       "encryption": _param(entry, "encryption") or "none",
+                       "flow": _param(entry, "flow") or ""}]}]})
+    if scheme == "vmess":
+        if not entry.uuid:
+            return None
+        return wrap("vmess", {"vnext": [{
+            "address": entry.host, "port": entry.port,
+            "users": [{"id": entry.uuid,
+                       "alterId": _int_param(entry, "aid", "alter_id",
+                                             "alterid") or 0,
+                       "security": entry.method or "auto"}]}]})
+    if scheme in ("http", "https"):
+        servers = [{"address": entry.host, "port": entry.port}]
+        if entry.uuid:
+            servers[0]["users"] = [{"user": entry.uuid,
+                                    "pass": entry.password}]
+        return wrap("http", {"servers": servers})
     return None
 
 

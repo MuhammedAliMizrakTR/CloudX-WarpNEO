@@ -75,15 +75,85 @@ class SingBoxConfigTest {
             method = "aes-256-gcm", password = "test",
         )
         assertFalse(SingBoxConfig.proxyOutbound(proxy).has("udp_over_tcp"))
+        // Eski kod {} yazıyordu; sing-box bunu enabled=false okuyordu.
+        // Düz boolean true, şemaya göre etkinleştirir.
         assertTrue(SingBoxConfig.proxyOutbound(proxy, udpOverTcp = true)
-            .getJSONObject("udp_over_tcp").length() == 0)
+            .getBoolean("udp_over_tcp"))
     }
 
     @Test
     fun socksUdpOverTcpUsesNativeSingBoxOption() {
         val proxy = ProxyEntry(scheme = "socks5", name = "socks", host = "192.0.2.11", port = 1080)
         assertTrue(SingBoxConfig.proxyOutbound(proxy, udpOverTcp = true)
-            .getJSONObject("udp_over_tcp").length() == 0)
+            .getBoolean("udp_over_tcp"))
+    }
+
+    @Test
+    fun vlessPacketEncodingDefaultsToXudpAndAlternateUsesPacketAddr() {
+        val proxy = ProxyEntry(
+            scheme = "vless", name = "vless", host = "192.0.2.12", port = 443,
+            uuid = "11111111-1111-1111-1111-111111111111",
+        )
+        assertEquals("xudp", SingBoxConfig.proxyOutbound(proxy).getString("packet_encoding"))
+        assertEquals("packetaddr",
+            SingBoxConfig.proxyOutbound(proxy, udpOverTcp = true).getString("packet_encoding"))
+    }
+
+    @Test
+    fun vlessGrpcServiceNameComesFromServiceNameParam() {
+        val proxy = SubParser.parseUri(
+            "vless://11111111-1111-1111-1111-111111111111@grpc.example:443" +
+                "?security=tls&type=grpc&serviceName=TunService&sni=grpc.example"
+        )!!
+        val transport = SingBoxConfig.proxyOutbound(proxy).getJSONObject("transport")
+        assertEquals("grpc", transport.getString("type"))
+        assertEquals("TunService", transport.getString("service_name"))
+    }
+
+    @Test
+    fun hysteria2InsecureParamDisablesCertVerification() {
+        val proxy = SubParser.parseUri(
+            "hysteria2://secret@hy2.example:443?insecure=1&sni=hy2.example" +
+                "&obfs=salamander&obfs-password=key&upmbps=100"
+        )!!
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertTrue(outbound.getJSONObject("tls").getBoolean("insecure"))
+        assertEquals("salamander", outbound.getJSONObject("obfs").getString("type"))
+        assertEquals(100, outbound.getInt("up_mbps"))
+    }
+
+    @Test
+    fun shadowsocksPluginIsEmitted() {
+        val proxy = SubParser.parseUri(
+            "ss://aes-256-gcm:pw@pl.example:8388" +
+                "?plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example%3Bpath%3D%2Fray"
+        )!!
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals("v2ray-plugin", outbound.getString("plugin"))
+        assertEquals("tls;host=cdn.example;path=/ray", outbound.getString("plugin_opts"))
+        assertTrue(SingBoxConfig.isSupported(proxy))
+    }
+
+    @Test
+    fun xhttpTransportIsUnsupportedInsteadOfSilentlyFailing() {
+        val proxy = SubParser.parseUri(
+            "vless://11111111-1111-1111-1111-111111111111@xh.example:443" +
+                "?security=tls&type=xhttp&path=/xh&sni=xh.example"
+        )!!
+        assertFalse(proxy.udpCapable)
+        assertFalse(SingBoxConfig.isSupported(proxy))
+        assertTrue(proxy.unsupportedReason.contains("xhttp"))
+    }
+
+    @Test
+    fun tuicUdpRelayModeAndInsecureAreEmitted() {
+        val proxy = SubParser.parseUri(
+            "tuic://11111111-1111-1111-1111-111111111111:pw@tu.example:443" +
+                "?congestion_control=bbr&udp_relay_mode=quic&allow_insecure=1&sni=tu.example"
+        )!!
+        val outbound = SingBoxConfig.proxyOutbound(proxy)
+        assertEquals("quic", outbound.getString("udp_relay_mode"))
+        assertTrue(outbound.getJSONObject("tls").getBoolean("insecure"))
     }
 
     @Test
@@ -100,8 +170,11 @@ class SingBoxConfigTest {
 
     @Test
     fun udpCapableMatchesSingBoxPacketSupport() {
-        fun entry(scheme: String) = ProxyEntry(scheme = scheme, name = scheme,
-            host = "192.0.2.1", port = 443)
+        fun entry(scheme: String) = ProxyEntry(
+            scheme = scheme, name = scheme, host = "192.0.2.1", port = 443,
+            uuid = "11111111-1111-1111-1111-111111111111",
+            password = "pw", method = "aes-256-gcm",
+        )
         listOf("socks5", "ss", "vless", "vmess", "trojan", "hysteria2", "hysteria", "tuic")
             .forEach { assertTrue(it, entry(it).udpCapable) }
         assertFalse(entry("http").udpCapable)

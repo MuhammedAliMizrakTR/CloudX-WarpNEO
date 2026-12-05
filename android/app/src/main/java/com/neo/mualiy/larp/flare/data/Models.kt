@@ -90,8 +90,47 @@ data class ProxyEntry(
     var source: String = "",
     val raw: String = "",
 ) {
+    private fun paramCI(vararg keys: String): String? {
+        val lowered = params.entries.associate { it.key.lowercase() to it.value }
+        for (key in keys) lowered[key.lowercase()]?.let { return it }
+        return null
+    }
+
+    /** QUIC tabanlı şemalar: sunucu yalnızca UDP dinler, TCP testi yapılmaz. */
+    val isQuic: Boolean
+        get() = scheme.lowercase() in setOf("hysteria2", "hy2", "hysteria", "tuic")
+
+    /**
+     * Bu düğümün sing-box zincirinde neden kullanılamayacağı; boşsa kullanılabilir.
+     * (XHTTP/KCP transport'ları ve eksik kimlik bilgileri eskiden "sağlıklı"
+     * işaretlenip seçimden sonra sessizce başarısız oluyordu.)
+     */
+    val unsupportedReason: String
+        get() {
+            val s = scheme.lowercase()
+            val net = (paramCI("type", "network", "net") ?: "tcp").lowercase()
+            return when {
+                s == "ssr" -> "SSR, sing-box tarafından desteklenmiyor"
+                s in setOf("vless", "vmess", "trojan") &&
+                    net in setOf("xhttp", "splithttp", "kcp") ->
+                    "sing-box $net transport'unu desteklemiyor"
+                s == "vless" && uuid.isBlank() -> "VLESS UUID eksik"
+                s == "vmess" && uuid.isBlank() -> "VMess UUID eksik"
+                s == "trojan" && password.isBlank() -> "Trojan parolası eksik"
+                s in setOf("hysteria2", "hy2", "hysteria") && password.isBlank() ->
+                    "Hysteria parolası eksik"
+                s == "tuic" && uuid.isBlank() -> "TUIC UUID eksik"
+                s == "ss" && (method.isBlank() || password.isBlank()) ->
+                    "Shadowsocks method/parolası eksik"
+                s == "ss" && paramCI("plugin")?.substringBefore(';')?.trim()?.lowercase()
+                    ?.let { it !in setOf("obfs", "obfs-local", "v2ray-plugin") } == true ->
+                    "Shadowsocks plugin'i desteklenmiyor: ${paramCI("plugin")}"
+                else -> ""
+            }
+        }
+
     val udpCapable: Boolean
-        get() = when (scheme.lowercase()) {
+        get() = unsupportedReason.isBlank() && when (scheme.lowercase()) {
             // sing-box 1.14.7 bu protokollerin tamamında UDP paket bağlantısını
             // TCP/QUIC üzerinden taşıyabilir. VLESS'ta varsayılan packet_encoding
             // xudp'dir; Trojan ve VMess de UDP-over-TCP destekler.

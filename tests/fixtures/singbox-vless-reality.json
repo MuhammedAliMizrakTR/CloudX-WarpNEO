@@ -1,0 +1,111 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "server": "1.1.1.1",
+        "tag": "bootstrap"
+      },
+      {
+        "type": "udp",
+        "tag": "warp-dns",
+        "server": "1.1.1.1",
+        "detour": "warp-out"
+      },
+      {
+        "type": "udp",
+        "tag": "warp-dns-2",
+        "server": "1.0.0.1",
+        "detour": "warp-out"
+      }
+    ],
+    "final": "warp-dns"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "in",
+      "interface_name": "cloudx0",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 1280,
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "gvisor"
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "warp-out",
+      "address": [
+        "172.16.0.2/32",
+        "2606:4700:110::1/128"
+      ],
+      "private_key": "AAIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH2A=",
+      "mtu": 1280,
+      "peers": [
+        {
+          "address": "162.159.192.2",
+          "port": 2408,
+          "public_key": "bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=",
+          "allowed_ips": [
+            "0.0.0.0/0",
+            "::/0"
+          ],
+          "persistent_keepalive_interval": 25,
+          "reserved": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "detour": "exit-proxy",
+      "domain_resolver": "bootstrap"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    },
+    {
+      "type": "vless",
+      "tag": "exit-proxy",
+      "server": "192.0.2.20",
+      "server_port": 443,
+      "uuid": "11111111-1111-1111-1111-111111111111",
+      "flow": "xtls-rprx-vision",
+      "packet_encoding": "xudp",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "bmXOC+F1FxEMF9Dy8TKQF7HnwXH1Q0bKt3WJ3IqHhWY=",
+          "short_id": "ab12"
+        }
+      },
+      "domain_resolver": "bootstrap"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      }
+    ],
+    "final": "warp-out"
+  }
+}

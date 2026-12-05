@@ -223,6 +223,9 @@ class FlareVpnService : VpnService(), CommandServerHandler {
         }
         if (!isCurrent(verificationEpoch) || !serviceReady) return
         verificationTask?.cancel(true)
+        // Önceki denemenin native hata kodu yeni denemeyi zehirlemesin;
+        // libbox logları bu denemede yeniden işaretlenecek.
+        nativeFailureCode = null
         lastDiagnostics = VpnDiagnostics()
         val message = when (reason) {
             "network-change" -> "Ağ değişti; bağlantı yeniden doğrulanıyor…"
@@ -272,10 +275,26 @@ class FlareVpnService : VpnService(), CommandServerHandler {
 
         val diagnostics = outcome.diagnostics
         lastDiagnostics = diagnostics
+        val proxyLabel = ProfileLabel.currentProxyLabel()
+        // Alternatif UDP taşıma konfigürasyonu varsa önce onu dene; yalnızca
+        // konfigürasyon hatası sayılan native kodlar (530/auth/TLS uyumsuzluğu)
+        // yedeği atlayıp doğrudan hata bildirir. Eskiden UDP_REJECTED de
+        // yedeği atlıyordu ve SS/SOCKS yedeği zaten bozuk {} ile yazılıyordu.
+        val hardNativeFailure = nativeFailureCode in setOf(
+            "EXIT_PROXY_HTTP_530", "EXIT_PROXY_AUTH_FAILED",
+            "EXIT_PROXY_TLS_NAME_MISMATCH")
+        if (!usingUot && !hardNativeFailure &&
+            uotConfigPath.isNotBlank() && File(uotConfigPath).isFile &&
+            (UdpOverTcpRetryPolicy.shouldRetry(diagnostics.failureCode) ||
+                nativeFailureCode in setOf(
+                    "EXIT_PROXY_UDP_TIMEOUT", "EXIT_PROXY_UDP_REJECTED"))) {
+            retryWithUdpOverTcp(verificationEpoch, diagnostics)
+            return
+        }
         if (nativeFailureCode in setOf(
                 "EXIT_PROXY_HTTP_530", "EXIT_PROXY_AUTH_FAILED",
                 "EXIT_PROXY_UDP_REJECTED", "EXIT_PROXY_TLS_NAME_MISMATCH",
-            ) && ProfileLabel.currentProxyLabel().isNotBlank()) {
+            ) && proxyLabel.isNotBlank()) {
             val code = nativeFailureCode!!
             val detail = when (code) {
                 "EXIT_PROXY_AUTH_FAILED" ->

@@ -35,8 +35,11 @@ object ProxyTcpTester {
         val candidateSet = candidates.toHashSet()
         entries.filter { it !in candidateSet }.forEach {
             it.health = if (it.udpCapable) ProxyHealth.UNHEALTHY else ProxyHealth.UNSUPPORTED
-            it.healthDetail = if (it.udpCapable) "Desteklenmeyen proxy protokolü"
+            it.healthDetail = it.unsupportedReason.ifBlank {
+                if (it.udpCapable) "Desteklenmeyen proxy protokolü"
                 else "WARP UDP trafiğini taşıyamaz"
+            }
+
             it.urlLatencyMs = 0.0
             it.checkedAt = System.currentTimeMillis()
         }
@@ -67,29 +70,46 @@ object ProxyTcpTester {
                                 entry.healthDetail = "Test süresi doldu; tekrar TCP testi yap"
                                 entry.checkedAt = System.currentTimeMillis()
                             } else {
-                                val checked = try {
-                                    SubParser.checkRaw(
-                                        entry,
-                                        minOf(CONNECT_TIMEOUT_MS, remainingMs),
-                                    )
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    entry.apply {
-                                        alive = false
-                                        rttMs = 0.0
-                                        checkedAt = System.currentTimeMillis()
+                                // QUIC düğümleri (Hysteria2/TUIC) yalnızca UDP dinler;
+                                // TCP testi sağlıklı düğümleri eliyordu. Onlarda
+                                // UDP probu kullanılır.
+                                val (ok, okDetail, failDetail) = if (entry.isQuic) {
+                                    val udpStart = System.nanoTime()
+                                    val udpAlive = SubParser.checkUdpPort(
+                                        entry, minOf(CONNECT_TIMEOUT_MS, remainingMs))
+                                    entry.alive = udpAlive
+                                    entry.rttMs = if (udpAlive) {
+                                        (System.nanoTime() - udpStart) / 1_000_000.0
+                                    } else 0.0
+                                    Triple(udpAlive, "UDP/QUIC portu açık",
+                                        "UDP portuna ulaşılamadı")
+                                } else {
+                                    val checked = try {
+                                        SubParser.checkRaw(
+                                            entry,
+                                            minOf(CONNECT_TIMEOUT_MS, remainingMs),
+                                        )
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        entry.apply {
+                                            alive = false
+                                            rttMs = 0.0
+                                            checkedAt = System.currentTimeMillis()
+                                        }
                                     }
+                                    Triple(checked.alive == true,
+                                        "TCP bağlantısı başarılı", "TCP bağlantısı başarısız")
                                 }
                                 entry.checkedAt = System.currentTimeMillis()
                                 entry.urlLatencyMs = 0.0
-                                if (checked.alive == true) {
+                                if (ok) {
                                     entry.health = ProxyHealth.HEALTHY
-                                    entry.healthDetail = "TCP bağlantısı başarılı"
+                                    entry.healthDetail = okDetail
                                     healthy.incrementAndGet()
                                 } else {
                                     entry.health = ProxyHealth.UNHEALTHY
-                                    entry.healthDetail = "TCP bağlantısı başarısız"
+                                    entry.healthDetail = failDetail
                                 }
                             }
                         }

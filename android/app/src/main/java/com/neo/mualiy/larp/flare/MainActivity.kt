@@ -506,7 +506,7 @@ private fun ProxiesScreen(
             OutlinedButton(onClick = onUdpTest, enabled = true,
                 modifier = Modifier.weight(1f)) { Text("UDP") }
         }
-        Text("TCP testi sunucu portunu kontrol eder; UDP testi yalnızca bağlı VPN rotasındaki STUN trafiğini doğrular.",
+        Text("Port testi TCP düğümlerinde TCP, QUIC (Hysteria2/TUIC) düğümlerinde UDP portunu yoklar; UDP düğmesi yalnızca bağlı VPN rotasındaki STUN trafiğini doğrular.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (ui.loadingProxies) {
             LinearWavyProgressIndicator(Modifier.fillMaxWidth())
@@ -572,13 +572,13 @@ private fun ProxyCard(proxy: ProxyEntry, selected: Boolean, favorite: Boolean, o
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(buildString {
                     append(when (proxy.health) {
-                        ProxyHealth.HEALTHY -> "✓ TCP açık"
+                        ProxyHealth.HEALTHY -> if (proxy.isQuic) "✓ UDP/QUIC açık" else "✓ TCP açık"
                         ProxyHealth.UNHEALTHY -> "✕ TCP kapalı"
                         ProxyHealth.UNSUPPORTED -> "WARP için uygun değil"
                         ProxyHealth.CHECKING -> "TCP test ediliyor…"
                         ProxyHealth.UNKNOWN -> "Test edilmemiş"
                     })
-                    if (proxy.rttMs > 0) append(" · TCP ${proxy.rttMs.toInt()} ms")
+                    if (proxy.rttMs > 0) append(" · ${if (proxy.isQuic) "UDP" else "TCP"} ${proxy.rttMs.toInt()} ms")
                     if (!proxy.udpCapable) append(" · TCP-only")
                     if (proxy.geoGuessed) append(" · IP konumu")
                 }, style = MaterialTheme.typography.labelSmall,

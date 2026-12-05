@@ -83,8 +83,12 @@ jobs:
             git clone --depth 1 --branch "$SING_BOX_VERSION" \
               https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
             cd "$RUNNER_TEMP/sing-box"
-            # Üretilen endpoint şemasını resmi sing-box v1.14.7 ile doğrula.
-            go run -tags with_wireguard,with_gvisor,with_quic,with_utls ./cmd/sing-box check -c "$GITHUB_WORKSPACE/tests/fixtures/singbox-endpoint.json"
+            # Üretilen şemaları resmi sing-box v1.14.7 ile doğrula: WARP endpoint'i
+            # ve her protokolün (vless/trojan/ss/socks/hy2/tuic/vmess) çıkış düğümü.
+            for fixture in "$GITHUB_WORKSPACE"/tests/fixtures/singbox-*.json; do
+              echo "sing-box check: $fixture"
+              go run -tags with_wireguard,with_gvisor,with_quic,with_utls ./cmd/sing-box check -c "$fixture"
+            done
             go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
             go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
             # ARM ABI'leriyle sınırla; resmi build betiği doğru gomobile bayraklarını kullanır.
@@ -144,7 +148,7 @@ jobs:
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
           UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED="$RUNNER_TEMP/app-release-aligned.apk"
-          SIGNED="android/dist/CloudX-Flare-v0.1.17.apk"
+          SIGNED="android/dist/CloudX-Flare-v0.1.18.apk"
           mkdir -p android/dist
           "$TOOLS/zipalign" -f -v 4 "$UNSIGNED" "$ALIGNED"
           "$TOOLS/apksigner" sign --ks-type PKCS12 --ks "$KEYSTORE" \
@@ -155,14 +159,14 @@ jobs:
             --out "$SIGNED" "$ALIGNED"
           "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
           "$TOOLS/zipalign" -c -v 4 "$SIGNED"
-          (cd android/dist && sha256sum CloudX-Flare-v0.1.17.apk > SHA256SUMS)
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.18.apk > SHA256SUMS)
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: |
-            android/dist/CloudX-Flare-v0.1.17.apk
+            android/dist/CloudX-Flare-v0.1.18.apk
             android/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
