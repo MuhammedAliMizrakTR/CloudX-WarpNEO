@@ -127,20 +127,42 @@ jobs:
           fi
           tail -30 /tmp/gradle-build.log
 
-      - name: Verify alignment and upload APK
+      - name: Sign and verify release APK
+        env:
+          FLARE_ANDROID_KEYSTORE_BASE64: ${{ secrets.FLARE_ANDROID_KEYSTORE_BASE64 }}
+          FLARE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FLARE_ANDROID_KEYSTORE_PASSWORD }}
+          FLARE_ANDROID_KEY_ALIAS: ${{ secrets.FLARE_ANDROID_KEY_ALIAS }}
         run: |
-          APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
-          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -v 4 "$APK"
+          set -euo pipefail
+          test -n "$FLARE_ANDROID_KEYSTORE_BASE64" || { echo "::error::Missing FLARE_ANDROID_KEYSTORE_BASE64 Actions secret"; exit 1; }
+          test -n "$FLARE_ANDROID_KEYSTORE_PASSWORD" || { echo "::error::Missing FLARE_ANDROID_KEYSTORE_PASSWORD Actions secret"; exit 1; }
+          test -n "$FLARE_ANDROID_KEY_ALIAS" || { echo "::error::Missing FLARE_ANDROID_KEY_ALIAS Actions secret"; exit 1; }
+          KEYSTORE="$RUNNER_TEMP/cloudx-release.p12"
+          printf '%s' "$FLARE_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          TOOLS="$ANDROID_HOME/build-tools/37.0.0"
+          UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED="$RUNNER_TEMP/app-release-aligned.apk"
+          SIGNED="android/dist/CloudX-Flare-v0.1.16.apk"
           mkdir -p android/dist
-          cp "$APK" "android/dist/CloudX-Flare-v0.1.15-unsigned.apk"
-          (cd android/dist && sha256sum CloudX-Flare-v0.1.15-unsigned.apk > SHA256SUMS)
+          "$TOOLS/zipalign" -f -v 4 "$UNSIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" sign --ks-type PKCS12 --ks "$KEYSTORE" \
+            --ks-key-alias "$FLARE_ANDROID_KEY_ALIAS" \
+            --ks-pass env:FLARE_ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:FLARE_ANDROID_KEYSTORE_PASSWORD \
+            --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$SIGNED" "$ALIGNED"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
+          "$TOOLS/zipalign" -c -v 4 "$SIGNED"
+          (cd android/dist && sha256sum CloudX-Flare-v0.1.16.apk > SHA256SUMS)
 
-      - name: Upload APK for local signing
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: CloudX-Flare-apk
           path: |
-            android/dist/CloudX-Flare-v0.1.13-unsigned.apk
+            android/dist/CloudX-Flare-v0.1.16.apk
             android/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

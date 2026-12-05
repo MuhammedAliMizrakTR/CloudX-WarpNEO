@@ -40,6 +40,9 @@ android/**/.cxx/
 android/**/.kotlin/
 *.jks
 *.keystore
+*.p12
+*.pfx
+.release-secrets/
 android/secrets/
 android/app/libs/
 
