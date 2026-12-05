@@ -312,6 +312,10 @@ object SubParser {
     private fun unquote(s: String): String =
         try { URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
 
+    /** RFC 3986 user-info is not form data: a literal `+` must stay `+`. */
+    private fun unquoteUserInfo(s: String): String =
+        try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (_: Exception) { s }
+
     fun parseUri(line: String): ProxyEntry? {
         val text = line.trim()
         if (text.isEmpty() || text.startsWith('#')) return null
@@ -380,8 +384,8 @@ object SubParser {
             port = authority.substring(colon + 1).toIntOrNull()
                 ?.takeIf { it in 1..65535 } ?: return null
         }
-        var uuid = unquote(userinfo.substringBefore(':', userinfo))
-        var password = if (':' in userinfo) unquote(userinfo.substringAfter(':')) else ""
+        var uuid = unquoteUserInfo(userinfo.substringBefore(':', userinfo))
+        var password = if (':' in userinfo) unquoteUserInfo(userinfo.substringAfter(':')) else ""
         var method = ""
         when (scheme) {
             "ss" -> {
@@ -400,13 +404,13 @@ object SubParser {
                     }
                 }
             }
-            "trojan" -> { password = unquote(userinfo); uuid = "" }
+            "trojan" -> { password = unquoteUserInfo(userinfo); uuid = "" }
             "tuic" -> {
                 uuid = userinfo.substringBefore(':'); password = userinfo.substringAfter(':', "")
             }
-            "hysteria2", "hy2" -> { password = unquote(userinfo); uuid = "" }
+            "hysteria2", "hy2" -> { password = unquoteUserInfo(userinfo); uuid = "" }
             "hysteria" -> {
-                password = unquote(userinfo.ifBlank { params["auth"].orEmpty() })
+                password = unquoteUserInfo(userinfo.ifBlank { params["auth"].orEmpty() })
                 uuid = ""
             }
         }
