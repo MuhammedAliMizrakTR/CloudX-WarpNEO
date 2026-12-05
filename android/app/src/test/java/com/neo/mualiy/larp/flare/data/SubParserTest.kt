@@ -49,6 +49,15 @@ class SubParserTest {
     }
 
     @Test
+    fun hysteria2UserInfoPreservesLiteralAndPercentEncodedPlusSigns() {
+        val literal = SubParser.parseUri("hysteria2://ab+c%2Bdef@proxy.example:443?sni=proxy.example")
+        val encoded = SubParser.parseUri("hysteria2://ab%2Bc%2Bdef@proxy.example:443?sni=proxy.example")
+
+        assertEquals("ab+c+def", literal?.password)
+        assertEquals("ab+c+def", encoded?.password)
+    }
+
+    @Test
     fun parsesBase64SubscriptionProducedByStandardEncoder() {
         val uri = "vless://11111111-1111-1111-1111-111111111111@proxy.example:443" +
             "?security=tls&sni=proxy.example#Test"
