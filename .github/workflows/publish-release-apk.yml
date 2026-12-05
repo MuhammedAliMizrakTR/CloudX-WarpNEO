@@ -116,7 +116,20 @@ jobs:
           fi
           grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt || { echo "::error::v2 signature was not verified"; exit 1; }
           grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt || { echo "::error::v3 signature was not verified"; exit 1; }
-          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature-verification.txt || { echo "::error::release certificate fingerprint mismatch"; exit 1; }
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          output = Path('signature-verification.txt').read_text(errors='replace')
+          match = re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F: ]+)', output, re.I)
+          actual = re.sub(r'[^0-9a-f]', '', match.group(1).lower()) if match else ''
+          expected = os.environ['EXPECTED_CERT_SHA256'].lower()
+          if actual != expected:
+              details = output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              details = details.replace(':', '%3A').replace(',', '%2C')[:3000]
+              print(f'::error::release certificate fingerprint mismatch (actual={actual or "not found"}; details={details})')
+              raise SystemExit(1)
+          print(f'Expected release certificate verified: {actual}')
+          PY
           "$TOOLS/zipalign" -c -v 4 "$APK" > zipalign-verification.txt 2>&1
           align_status=$?
           cat zipalign-verification.txt
