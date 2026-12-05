@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Check out repository for GitHub CLI release context
+        uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -100,11 +103,43 @@ jobs:
         run: |
           APK=CloudX-Flare-v0.1.13.apk
           TOOLS="$ANDROID_HOME/build-tools/37.0.0"
-          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee signature-verification.txt
-          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt
-          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt
-          grep -qi "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT_SHA256" signature-verification.txt
-          "$TOOLS/zipalign" -c -v 4 "$APK"
+          set +e
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > signature-verification.txt 2>&1
+          verify_status=$?
+          cat signature-verification.txt
+          if [ "$verify_status" -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          message = Path('signature-verification.txt').read_text(errors='replace')
+          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          message = message.replace(':', '%3A').replace(',', '%2C')[:3500]
+          print(f'::error::apksigner verification failed: {message}')
+          PY
+            exit "$verify_status"
+          fi
+          grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' signature-verification.txt || { echo "::error::v2 signature was not verified"; exit 1; }
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' signature-verification.txt || { echo "::error::v3 signature was not verified"; exit 1; }
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          output = Path('signature-verification.txt').read_text(errors='replace')
+          match = re.search(r'(?:V3(?:\.\d+)? Signer|Signer #1): certificate SHA-256 digest:\s*([0-9a-fA-F: ]+)', output, re.I)
+          actual = re.sub(r'[^0-9a-f]', '', match.group(1).lower()) if match else ''
+          expected = os.environ['EXPECTED_CERT_SHA256'].lower()
+          if actual != expected:
+              details = output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              details = details.replace(':', '%3A').replace(',', '%2C')[:3000]
+              print(f'::error::release certificate fingerprint mismatch (actual={actual or "not found"}; details={details})')
+              raise SystemExit(1)
+          print(f'Expected release certificate verified: {actual}')
+          PY
+          "$TOOLS/zipalign" -c -v 4 "$APK" > zipalign-verification.txt 2>&1
+          align_status=$?
+          cat zipalign-verification.txt
+          if [ "$align_status" -ne 0 ]; then
+            echo "::error::zipalign verification failed with exit code $align_status"
+            exit "$align_status"
+          fi
           python3 - <<'PY'
           import zipfile
           with zipfile.ZipFile('CloudX-Flare-v0.1.13.apk') as apk:
@@ -117,6 +152,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null
+          set +e
           gh release upload "$RELEASE_TAG" \
-            CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber
+            CloudX-Flare-v0.1.13.apk SHA256SUMS-v0.1.13 --clobber \
+            > release-upload.txt 2>&1
+          upload_status=$?
+          cat release-upload.txt
+          if [ "$upload_status" -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          message = Path('release-upload.txt').read_text(errors='replace')
+          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          message = message.replace(':', '%3A').replace(',', '%2C')[:3000]
+          print(f'::error::release asset upload failed: {message}')
+          PY
+            exit "$upload_status"
+          fi
